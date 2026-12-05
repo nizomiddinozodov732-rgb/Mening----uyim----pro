@@ -66,14 +66,14 @@ class Material(models.Model):
         return f"{self.name} - {self.price} so'm"
 
     def update_rating(self):
-        ratings = self.ratings.all()
-        if ratings.exists():
-            avg = ratings.aggregate(models.Avg('stars'))['stars__avg']
-            self.rating = round(avg, 2) if avg is not None else 0.0
-            self.rating_count = ratings.count()
-        else:
-            self.rating = 0.0
-            self.rating_count = 0
+        # Prefetch keshi eski ma'lumot berishi mumkin — to'g'ridan-to'g'ri bazadan
+        # agregat hisoblaymiz (Property.update_rating bilan bir xil usul).
+        agg = MaterialRating.objects.filter(material=self).aggregate(
+            avg=models.Avg('stars'), count=models.Count('id')
+        )
+        avg = agg['avg']
+        self.rating = round(avg, 2) if avg is not None else 0.0
+        self.rating_count = agg['count'] or 0
         self.save(update_fields=['rating', 'rating_count'])
 
 

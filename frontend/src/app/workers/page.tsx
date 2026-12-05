@@ -2,12 +2,15 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { api } from '@/store/useStore';
-import { Star, Hammer, ShieldCheck, Search, Clock, Wrench, MessageSquare } from 'lucide-react';
+import { Star, Hammer, ShieldCheck, Search, Clock, Wrench, MessageSquare, Plus } from 'lucide-react';
+import Avatar from '@/components/Avatar';
 
 interface ServiceProvider {
   id: number;
-  user: { id: number; username: string; first_name: string; last_name: string; phone: string; avatar: string | null; rating: number; rating_count: number; profession: string; profession_display: string; is_verified?: boolean; };
+  kind: string;
+  user: { id: number; username: string; first_name: string; last_name: string; phone: string; avatar: string | null; initials?: string; avatar_color?: string; rating: number; rating_count: number; profession: string; profession_display: string; is_verified?: boolean; };
   specialization: string; experience_years: number; bio: string; hourly_rate: string; skills: string[];
 }
 
@@ -36,10 +39,12 @@ export default function Workers() {
 
   useEffect(() => {
     setLoading(true);
-    api.get('/services/providers/', { params: { profession: prof || undefined } })
+    // Filtr `kind` (e'lon turi) bo'yicha — foydalanuvchi bir vaqtda bir nechta
+    // rolni egallashi mumkin, shuning uchun `user.profession` ga tayanmaymiz.
+    api.get('/services/providers/', { params: prof ? { kind: prof } : {} })
       .then(r => {
         const all = r.data.results || r.data || [];
-        setWorkers(all.filter((w: ServiceProvider) => ['builder','repairman'].includes(w.user.profession)));
+        setWorkers(all.filter((w: ServiceProvider) => ['builder','repairman'].includes(w.kind)));
       })
       .catch(console.error).finally(() => setLoading(false));
   }, [prof]);
@@ -52,11 +57,17 @@ export default function Workers() {
     <div className="flex flex-col gap-8 py-6">
       {/* Header */}
       <div className="flex flex-col gap-5">
-        <div>
-          <h1 className="text-3xl font-extrabold text-[var(--text)] flex items-center gap-2">
-            <Hammer size={28} className="text-blue-600" /> Qurilish va Ta&apos;mirlash Ustalari
-          </h1>
-          <p className="text-sm text-[var(--text-3)] mt-1">Ishonchli quruvchilar, santexnik, elektrik va boshqa ustalar</p>
+        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+          <div>
+            <h1 className="text-3xl font-extrabold text-[var(--text)] flex items-center gap-2">
+              <Hammer size={28} className="text-blue-600" /> Qurilish va Ta&apos;mirlash Ustalari
+            </h1>
+            <p className="text-sm text-[var(--text-3)] mt-1">Ishonchli quruvchilar, santexnik, elektrik va boshqa ustalar</p>
+          </div>
+          <Link href="/services/add?kind=repairman"
+            className="btn btn-primary px-5 py-3 rounded-xl text-sm flex items-center gap-2 shrink-0">
+            <Plus size={16} /> E&apos;lon berish
+          </Link>
         </div>
         <div className="flex flex-col sm:flex-row gap-3">
           <div className="relative flex-1 max-w-sm">
@@ -98,11 +109,8 @@ export default function Workers() {
               <div className="relative">
                 <div className="h-20 bg-gradient-to-r from-blue-500 to-indigo-500 rounded-t-2xl" />
                 <div className="absolute bottom-0 left-6 translate-y-1/2">
-                  <div className="w-16 h-16 rounded-2xl overflow-hidden border-4 border-[var(--surface)] shadow-lg shrink-0 bg-[var(--bg-2)]">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={w.user.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200'}
-                      alt={w.user.username} className="w-full h-full object-cover" />
-                  </div>
+                  <Avatar user={w.user} size={64} rounded="rounded-2xl"
+                    className="border-4 border-[var(--surface)] shadow-lg shrink-0" />
                 </div>
               </div>
 

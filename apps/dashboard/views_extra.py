@@ -10,7 +10,10 @@ from apps.complaints.models import Complaint
 from apps.materials.models import MaterialStore, Material
 from apps.services.models import ServiceProvider, ServiceRequest
 from apps.ratings.models import Rating
-from .models import AuditLog, Banner, PromoCode, MassNotification, ConstructionProject, SecurityLog, BlockedIP
+from .models import (
+    AuditLog, Banner, PromoCode, MassNotification, ConstructionProject,
+    SecurityLog, BlockedIP, PriceChangeLog,
+)
 from .views import IsAdminOrSuperAdmin, IsSuperAdminOnly
 from apps.accounts.middleware import (
     get_client_ip, invalidate_blocked_ips_cache, log_security_event,
@@ -69,6 +72,125 @@ def log_action(user, action, target_type='', target_id=None, target_name='', det
     )
 
 
+# Narx maydonlarining o'qiladigan nomlari (tarix va xabarlarda ishlatiladi)
+PRICE_FIELD_LABELS = {
+    'usd_rate': "1 USD kursi (so'm)",
+    'construction.base_m2': "1 m² asosiy narx",
+    'construction.basement_m2': "Yerto'la (1 m²)",
+    'construction.roof_tile': "Cherepitsa tomi",
+    'construction.roof_soft': "Yumshoq tom",
+    'construction.heating_floor': "Issiq pol",
+    'construction.heating_combined': "Kombinatsiyalangan isitish",
+    'construction.wall_brick': "G'isht koeffitsienti",
+    'construction.wall_aerated': 'Gazoblok koeffitsienti',
+    'construction.wall_cinder': 'Shlakoblok koeffitsienti',
+    'construction.wall_monolit': 'Monolit koeffitsienti',
+    'construction.finish_rough': 'Korobka koeffitsienti',
+    'construction.finish_standard': 'Standart pardoz koeffitsienti',
+    'construction.finish_premium': 'Premium pardoz koeffitsienti',
+    'renovation.base_cosmetic': "Kosmetik ta'mir 1 m²",
+    'renovation.base_standard': "Kapital ta'mir 1 m²",
+    'renovation.base_euro': "Yevro / dizayn 1 m²",
+    'renovation.plumbing': 'Santexnika',
+    'renovation.electric': 'Elektr',
+    'renovation.ceiling_stretch': 'Natyajnoy shift',
+    'renovation.ceiling_drywall': 'Gipsokarton shift',
+    'renovation.floor_laminate': 'Laminat pol',
+    'renovation.floor_tile': 'Kafel / granit pol',
+    'renovation.floor_parquet': 'Parket pol',
+    'renovation.wall_decorative': 'Dekorativ suvoq',
+    'renovation.door_standard': 'Oddiy eshik (dona)',
+    'renovation.door_euro': 'Yevro eshik (dona)',
+}
+
+
+def _price_label(section, key):
+    """Narx maydoni uchun o'qiladigan nom qaytaradi."""
+    if section == 'usd_rate' or key == 'usd_rate':
+        return PRICE_FIELD_LABELS['usd_rate']
+    return PRICE_FIELD_LABELS.get(f"{section}.{key}", key)
+
+
+def _fmt_num(value):
+    """Sonni ko'rinish uchun chiroyli matnga aylantiradi."""
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    return str(int(f)) if f.is_integer() else str(f)
+
+
+def build_price_changes(current, incoming):
+    """Saqlangan va yuborilgan narxlar orasidagi farqlar ro'yxatini qaytaradi.
+
+    Har bir element: (section, field_key, old_value, new_value)
+    """
+    changes = []
+
+    def _num(value, default):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return default
+
+    if 'usd_rate' in incoming:
+        old_val = current['usd_rate']
+        new_val = _num(incoming.get('usd_rate'), old_val)
+        if _num(new_val, None) != _num(old_val, None):
+            changes.append(('usd_rate', 'usd_rate', old_val, new_val))
+
+    for section in ('construction', 'renovation'):
+        section_data = incoming.get(section)
+        if isinstance(section_data, dict):
+            for key, value in section_data.items():
+                if key not in current[section]:
+                    continue
+                old_val = current[section][key]
+                new_val = _num(value, old_val)
+                if _num(new_val, None) != _num(old_val, None):
+                    changes.append((section, key, old_val, new_val))
+    return changes
+
+
+def apply_price_changes(config, changes):
+    """Farqlarni konfiguratsiya nusxasiga qo'llaydi."""
+    for section, key, _old, new_val in changes:
+        if section == 'usd_rate':
+            config['usd_rate'] = new_val
+        else:
+            config[section][key] = new_val
+    return config
+
+
+def record_price_change(user, changes):
+    """Har bir farqni tarixga yozadi va foydalanuvchilarga xabar beradi."""
+    if not changes:
+        return 0
+
+    for section, key, old_val, new_val in changes:
+        PriceChangeLog.objects.create(
+            changed_by=user, section=section, field_key=key,
+            field_label=_price_label(section, key),
+            old_value=_fmt_num(old_val), new_value=_fmt_num(new_val),
+        )
+
+    lines = [
+        f"• {_price_label(section, key)}: {_fmt_num(old_val)} → {_fmt_num(new_val)}"
+        for section, key, old_val, new_val in changes[:15]
+    ]
+    if len(changes) > 15:
+        lines.append(f"… va yana {len(changes) - 15} ta narx o'zgardi")
+
+    recipients = User.objects.count()
+    MassNotification.objects.create(
+        title="Kalkulyator narxlari yangilandi",
+        message="Super administrator kalkulyator narxlarini o'zgartirdi:\n" + "\n".join(lines),
+        target_audience='all', sent_by=user,
+        recipients_count=recipients, is_sent=True,
+    )
+    return recipients
+
+
 class CommandCenterView(APIView):
     permission_classes = [IsSuperAdminOnly]
 
@@ -110,8 +232,8 @@ class AIMonitoringView(APIView):
         suspicious = User.objects.filter(date_joined__gte=week_ago).annotate(pc=Count('properties')).filter(pc__gte=5)
         sus_list = [{"id": u.id, "name": u.get_full_name(), "joined": u.date_joined.strftime('%Y-%m-%d'), "listings": u.pc} for u in suspicious[:10]]
 
-        # G'ayrioddiy narxlar
-        avg_price = Property.objects.filter(status='active').aggregate(a=Avg('price'))['a'] or 0
+        # G'ayrioddiy narxlar (Decimal * float xatosini oldini olish uchun float'ga o'giramiz)
+        avg_price = float(Property.objects.filter(status='active').aggregate(a=Avg('price'))['a'] or 0)
         if avg_price > 0:
             unusual = Property.objects.select_related('owner').filter(Q(price__gt=avg_price * 5) | Q(price__lt=avg_price * 0.05), status='active')[:10]
         else:
@@ -124,6 +246,69 @@ class AIMonitoringView(APIView):
             "unusual_prices": unusual_list, "unusual_count": len(unusual_list),
             "duplicate_images": [], "duplicate_count": 0,
             "total_alerts": len(fake_list) + len(sus_list) + len(unusual_list),
+        })
+
+
+class RevenueCenterView(APIView):
+    """Daromad markazi: kunlik (30 kun), haftalik (12 hafta), oylik (12 oy) va jamlanma tushumlar."""
+    permission_classes = [IsAdminOrSuperAdmin]
+
+    def get(self, request):
+        now = timezone.now()
+        today = now.date()
+        completed = Payment.objects.filter(status='completed')
+
+        def _sum(qs):
+            return float(qs.aggregate(t=Sum('amount'))['t'] or 0)
+
+        # Kunlik: oxirgi 30 kun
+        daily = []
+        for i in range(29, -1, -1):
+            day = today - timedelta(days=i)
+            daily.append({
+                "date": day.strftime('%d.%m'),
+                "amount": _sum(completed.filter(created_at__date=day)),
+            })
+
+        # Haftalik: oxirgi 12 hafta (dushanbadan boshlanadi)
+        weekly = []
+        for i in range(11, -1, -1):
+            week_start = today - timedelta(days=today.weekday() + 7 * i)
+            week_end = week_start + timedelta(days=6)
+            weekly.append({
+                "week": f"{week_start.strftime('%d.%m')}-{week_end.strftime('%d.%m')}",
+                "amount": _sum(completed.filter(
+                    created_at__date__gte=week_start,
+                    created_at__date__lte=week_end,
+                )),
+            })
+
+        # Oylik: oxirgi 12 oy
+        monthly = []
+        for i in range(11, -1, -1):
+            year = today.year
+            month = today.month - i
+            while month <= 0:
+                month += 12
+                year -= 1
+            monthly.append({
+                "month": f"{year}-{month:02d}",
+                "amount": _sum(completed.filter(created_at__year=year, created_at__month=month)),
+            })
+
+        week_start_this = today - timedelta(days=today.weekday())
+        totals = {
+            "today": _sum(completed.filter(created_at__date=today)),
+            "week": _sum(completed.filter(created_at__date__gte=week_start_this)),
+            "month": _sum(completed.filter(created_at__year=today.year, created_at__month=today.month)),
+            "all_time": _sum(completed),
+        }
+
+        return Response({
+            "daily": daily,
+            "weekly": weekly,
+            "monthly": monthly,
+            "totals": totals,
         })
 
 
@@ -559,6 +744,23 @@ class SiteSettingView(APIView):
     def put(self, request):
         from .models import SiteSetting
         s = SiteSetting.get_settings()
+        user = request.user
+        is_super = bool(user.is_super_admin or user.is_superuser)
+
+        # Narxlar (kalkulyator) faqat super administrator tomonidan boshqariladi.
+        incoming = request.data.get('calculator')
+        price_changes = []
+        if isinstance(incoming, dict):
+            price_changes = build_price_changes(get_calculator_config(s.calculator), incoming)
+            if price_changes and not is_super:
+                return Response(
+                    {
+                        "error": "Ruxsat etilmagan. Narxlarni faqat super administrator boshqaradi.",
+                        "detail": "Ruxsat etilmagan.",
+                    },
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
         if 'hero_badge' in request.data:
             s.hero_badge = request.data.get('hero_badge', '').strip()
         if 'hero_title' in request.data:
@@ -575,30 +777,24 @@ class SiteSettingView(APIView):
             s.telegram_url = request.data.get('telegram_url', '').strip()
         if 'instagram_url' in request.data:
             s.instagram_url = request.data.get('instagram_url', '').strip()
-        incoming = request.data.get('calculator')
-        if isinstance(incoming, dict):
-            current = get_calculator_config(s.calculator)
 
-            def _num(value, default):
-                try:
-                    return float(value)
-                except (TypeError, ValueError):
-                    return default
-
-            if 'usd_rate' in incoming:
-                current['usd_rate'] = _num(incoming.get('usd_rate'), current['usd_rate'])
-            for section in ('construction', 'renovation'):
-                section_data = incoming.get(section)
-                if isinstance(section_data, dict):
-                    for key, value in section_data.items():
-                        if key in current[section]:
-                            current[section][key] = _num(value, current[section][key])
-            s.calculator = current
+        if price_changes:
+            s.calculator = apply_price_changes(get_calculator_config(s.calculator), price_changes)
         s.save()
-        log_action(request.user, 'settings_changed', 'setting', details="Bosh sahifa matnlari yangilandi")
+
+        if price_changes:
+            details = f"Kalkulyator narxlari yangilandi ({len(price_changes)} ta o'zgarish)"
+        else:
+            details = "Bosh sahifa matnlari yangilandi"
+        log_action(user, 'settings_changed', 'setting', details=details)
+
+        if price_changes:
+            record_price_change(user, price_changes)
+
         return Response({
             "success": True,
             "message": "Bosh sahifa sozlamalari muvaffaqiyatli saqlandi",
+            "price_changes": len(price_changes),
             "settings": {
                 "hero_badge": s.hero_badge,
                 "hero_title": s.hero_title,
@@ -612,6 +808,28 @@ class SiteSettingView(APIView):
                 "updated_at": s.updated_at.strftime("%Y-%m-%d %H:%M"),
             }
         })
+
+
+class PriceHistoryView(APIView):
+    """Narxlar o'zgarish tarixi — faqat super administrator uchun."""
+    permission_classes = [IsSuperAdminOnly]
+
+    def get(self, request):
+        logs = PriceChangeLog.objects.select_related('changed_by').all()
+        section = request.query_params.get('section', '')
+        if section:
+            logs = logs.filter(section=section)
+        data = [{
+            "id": l.id,
+            "changed_by": (l.changed_by.get_full_name() or l.changed_by.username) if l.changed_by else 'System',
+            "section": l.section,
+            "field_key": l.field_key,
+            "field_label": l.field_label or l.field_key,
+            "old_value": l.old_value,
+            "new_value": l.new_value,
+            "created_at": l.created_at.strftime('%Y-%m-%d %H:%M:%S'),
+        } for l in logs[:200]]
+        return Response(data)
 
 
 class NewsView(APIView):
@@ -691,3 +909,423 @@ class OnlineUsersView(APIView):
                 "last_seen":        u.last_seen.isoformat() if u.last_seen else None,
             })
         return Response(data)
+
+
+DEFAULT_CALCULATOR_TEXTS = {
+    "uz": {
+        "page_badge": "Sodda & Keng Qamrovli Kalkulyator",
+        "page_title": "Xarajatlarni Oson Hisoblang",
+        "page_subtitle": "Kerakli yo'nalishni tanlang: Yangi uy qurish smetasi yoki mavjud uyni ta'mirlash (remont) xarajatlari.",
+        "construction_title": "1. Uy Qurilishi",
+        "construction_desc": "Poydevordan tomgacha: g'isht, sement, armatura, usta haqi va to'liq smeta.",
+        "renovation_title": "2. Uyni Ta'mirlash (Remont)",
+        "renovation_desc": "Kvartira yoki hovli remonti: pol, shift, devorlar, oboy, santexnika va usta haqi.",
+        "preset_label": "Tayyor shablon:",
+        "total_label": "Umumiy Smetasi",
+        "construction_params_title": "Qurilish Parametrlari",
+        "renovation_params_title": "Ta'mirlash Parametrlari",
+        "area_label": "Umumiy maydon:",
+        "floors_label": "Qavatlar soni",
+        "wall_material_label": "Devor materiali",
+        "finish_label": "Pardozlash holati",
+        "roof_label": "Tom qoplamasi",
+        "heating_label": "Isitish tizimi",
+        "basement_label": "Yerto'la (Podval) qo'shish",
+        "materials_title": "Materiallar ro'yxati",
+        "breakdown_title": "Xarajatlar bo'linishi",
+        "per_m2_label": "1 m² narxi",
+        "materials_cost_label": "Materiallar",
+        "labor_cost_label": "Ish haqi",
+        "duration_label": "Taxminiy muddat",
+        "days_suffix": "kun",
+    },
+    "ru": {
+        "page_badge": "Простой и Полный Калькулятор",
+        "page_title": "Легко рассчитайте расходы",
+        "page_subtitle": "Выберите направление: смета на строительство нового дома или ремонт существующего.",
+        "construction_title": "1. Строительство дома",
+        "construction_desc": "От фундамента до крыши: кирпич, цемент, арматура, работа и полная смета.",
+        "renovation_title": "2. Ремонт дома",
+        "renovation_desc": "Ремонт квартиры или дома: пол, потолок, стены, обои, сантехника и работа.",
+        "preset_label": "Готовые шаблоны:",
+        "total_label": "Общая смета",
+        "construction_params_title": "Параметры строительства",
+        "renovation_params_title": "Параметры ремонта",
+        "area_label": "Общая площадь:",
+        "floors_label": "Количество этажей",
+        "wall_material_label": "Материал стен",
+        "finish_label": "Уровень отделки",
+        "roof_label": "Кровельное покрытие",
+        "heating_label": "Система отопления",
+        "basement_label": "Добавить подвал",
+        "materials_title": "Список материалов",
+        "breakdown_title": "Разбивка расходов",
+        "per_m2_label": "Цена за 1 м²",
+        "materials_cost_label": "Материалы",
+        "labor_cost_label": "Работа",
+        "duration_label": "Примерный срок",
+        "days_suffix": "дней",
+    },
+    "en": {
+        "page_badge": "Simple & Comprehensive Calculator",
+        "page_title": "Calculate Costs Easily",
+        "page_subtitle": "Choose your direction: new home construction estimate or renovation costs.",
+        "construction_title": "1. House Construction",
+        "construction_desc": "From foundation to roof: brick, cement, rebar, labor and full estimate.",
+        "renovation_title": "2. Home Renovation",
+        "renovation_desc": "Apartment or house renovation: floor, ceiling, walls, wallpaper, plumbing and labor.",
+        "preset_label": "Quick templates:",
+        "total_label": "Total Estimate",
+        "construction_params_title": "Construction Parameters",
+        "renovation_params_title": "Renovation Parameters",
+        "area_label": "Total area:",
+        "floors_label": "Number of floors",
+        "wall_material_label": "Wall material",
+        "finish_label": "Finish level",
+        "roof_label": "Roof covering",
+        "heating_label": "Heating system",
+        "basement_label": "Add basement",
+        "materials_title": "Materials list",
+        "breakdown_title": "Cost breakdown",
+        "per_m2_label": "Price per 1 m²",
+        "materials_cost_label": "Materials",
+        "labor_cost_label": "Labor",
+        "duration_label": "Estimated duration",
+        "days_suffix": "days",
+    },
+}
+
+
+class AIApiConfigView(APIView):
+    """AI API kaliti va sozlamalarini boshqarish — faqat super admin."""
+    permission_classes = [IsSuperAdminOnly]
+
+    def get(self, request):
+        from .models import AIApiConfig
+        config = AIApiConfig.get_config()
+        return Response({
+            "api_key_masked": config.masked_key,
+            "api_key_set": bool(config.api_key),
+            "api_base_url": config.api_base_url,
+            "api_model": config.api_model,
+            "is_active": config.is_active,
+            "total_credits": config.total_credits,
+            "used_credits": config.used_credits,
+            "remaining_credits": config.remaining_credits,
+            "low_credit_threshold": config.low_credit_threshold,
+            "credits_last_checked": config.credits_last_checked.isoformat() if config.credits_last_checked else None,
+            "updated_at": config.updated_at.strftime('%Y-%m-%d %H:%M') if config.updated_at else '',
+        })
+
+    # Noto'g'ri URL'larni avtomatik tuzatish lug'ati
+    KNOWN_URL_CORRECTIONS = {
+        'platform.openai.com': 'https://api.openai.com/v1',
+        'openai.com/api-keys': 'https://api.openai.com/v1',
+        'openrouter.ai/settings': 'https://openrouter.ai/api/v1',
+        'openrouter.ai/keys': 'https://openrouter.ai/api/v1',
+        'openrouter.ai/settings/keys': 'https://openrouter.ai/api/v1',
+        'console.groq.com': 'https://api.groq.com/openai/v1',
+        'dashboard.cohere.com': 'https://api.cohere.ai/v1',
+    }
+
+    # Bu manzillar API endpoint emas — rad etish kerak
+    INVALID_URL_PATTERNS = [
+        'platform.openai.com/api-keys',
+        'platform.openai.com/account',
+        'platform.openai.com/settings',
+        'openrouter.ai/settings/keys',
+        'console.groq.com/keys',
+    ]
+
+    def _auto_correct_url(self, raw_url):
+        """Foydalanuvchi noto'g'ri manzil kiritsa avtomatik tuzatadi."""
+        url_lower = raw_url.lower().rstrip('/')
+        for pattern, corrected in self.KNOWN_URL_CORRECTIONS.items():
+            if pattern in url_lower:
+                return corrected, True
+        return raw_url.rstrip('/'), False
+
+    def put(self, request):
+        from .models import AIApiConfig
+        config = AIApiConfig.get_config()
+        data = request.data
+
+        if 'api_key' in data:
+            key = str(data['api_key'] or '').strip()
+            if key and len(key) < 10:
+                return Response(
+                    {"error": "API kaliti juda qisqa (kamida 10 ta belgi)"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            config.api_key = key
+
+        url_was_corrected = False
+        if 'api_base_url' in data:
+            base_url = str(data['api_base_url'] or '').strip().rstrip('/')
+            if base_url and not (base_url.startswith('https://') or base_url.startswith('http://')):
+                return Response(
+                    {"error": "API server manzili http:// yoki https:// bilan boshlanishi kerak"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            # Noto'g'ri URL'ni avtomatik tuzatish
+            if base_url:
+                base_url, url_was_corrected = self._auto_correct_url(base_url)
+            config.api_base_url = base_url
+        if 'api_model' in data:
+            config.api_model = str(data['api_model'] or '').strip()
+        if 'is_active' in data:
+            config.is_active = bool(data['is_active'])
+        if 'low_credit_threshold' in data:
+            try:
+                config.low_credit_threshold = max(0.0, float(data['low_credit_threshold']))
+            except (TypeError, ValueError):
+                pass
+
+        config.updated_by = request.user
+        config.save()
+
+        from django.conf import settings as django_settings
+        if config.api_key and config.is_active:
+            django_settings.AI_API_KEY = config.api_key
+            django_settings.AI_API_BASE = config.api_base_url or django_settings.AI_API_BASE
+            django_settings.AI_MODEL = config.api_model or django_settings.AI_MODEL
+            django_settings.AI_ENABLED = True
+        elif not config.api_key or not config.is_active:
+            django_settings.AI_ENABLED = False
+
+        log_action(
+            request.user, 'settings_changed', 'ai_config',
+            details=f"AI API sozlamalari yangilandi (model: {config.api_model}, active: {config.is_active})",
+            ip=get_client_ip(request),
+        )
+
+        msg = "AI API sozlamalari muvaffaqiyatli saqlandi"
+        if url_was_corrected:
+            msg += f" (URL avtomatik tuzatildi: {config.api_base_url})"
+
+        return Response({
+            "success": True,
+            "message": msg,
+            "api_key_masked": config.masked_key,
+            "api_key_set": bool(config.api_key),
+            "api_base_url": config.api_base_url,
+            "api_model": config.api_model,
+            "is_active": config.is_active,
+            "low_credit_threshold": config.low_credit_threshold,
+            "url_corrected": url_was_corrected,
+        })
+
+
+class AITestView(APIView):
+    """API kalitini test qilish — faqat super admin. Oddiy so'rov yuborib javob kelganini tekshiradi."""
+    permission_classes = [IsSuperAdminOnly]
+
+    def post(self, request):
+        import json as _json
+        import urllib.request
+        import urllib.error
+        from .models import AIApiConfig
+
+        config = AIApiConfig.get_config()
+        if not config.api_key:
+            return Response(
+                {"success": False, "error": "API kaliti kiritilmagan"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        api_base = (config.api_base_url or 'https://api.openai.com/v1').rstrip('/')
+        model = config.api_model or 'deepseek/deepseek-chat:free'
+
+        payload = _json.dumps({
+            "model": model,
+            "messages": [
+                {"role": "system", "content": "Salom de."},
+                {"role": "user", "content": "Salom!"},
+            ],
+            "max_tokens": 50,
+            "temperature": 0.5,
+            "stream": False,
+        }).encode('utf-8')
+
+        headers = {
+            'Content-Type': 'application/json',
+            'Authorization': f'Bearer {config.api_key}',
+        }
+        if 'openrouter' in api_base.lower():
+            headers['HTTP-Referer'] = 'https://meninguyim.uz'
+            headers['X-Title'] = 'Mening Uyim'
+
+        try:
+            req = urllib.request.Request(
+                f"{api_base}/chat/completions",
+                data=payload,
+                headers=headers,
+                method='POST',
+            )
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                result = _json.loads(resp.read().decode('utf-8'))
+                choices = result.get('choices', [])
+                reply = ''
+                if choices:
+                    reply = (choices[0].get('message') or {}).get('content', '')
+                model_used = result.get('model', model)
+                return Response({
+                    "success": True,
+                    "message": "API muvaffaqiyatli ishlayapti!",
+                    "reply": reply.strip()[:200],
+                    "model": model_used,
+                })
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode('utf-8', 'ignore')[:500]
+            try:
+                detail_json = _json.loads(detail)
+                err_msg = detail_json.get('error', {}).get('message', detail[:200])
+            except (ValueError, AttributeError):
+                err_msg = detail[:200]
+            return Response({
+                "success": False,
+                "error": f"API {exc.code} xatosi: {err_msg}",
+                "code": exc.code,
+            })
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            return Response({
+                "success": False,
+                "error": f"Ulanib bo'lmadi: {str(exc)[:200]}",
+            })
+
+
+class AICreditCheckView(APIView):
+    """AI API kreditlarini real vaqtda tekshirish — faqat super admin."""
+    permission_classes = [IsSuperAdminOnly]
+
+    def get(self, request):
+        from .models import AIApiConfig
+        import json as _json
+        import urllib.request
+        import urllib.error
+
+        config = AIApiConfig.get_config()
+        if not config.api_key:
+            return Response(
+                {"error": "API kaliti sozlanmagan", "credits": None},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        credits_data = {
+            "total_credits": config.total_credits,
+            "used_credits": config.used_credits,
+            "remaining_credits": config.remaining_credits,
+            "low_credit_threshold": config.low_credit_threshold,
+            "is_low": config.remaining_credits <= config.low_credit_threshold and config.total_credits > 0,
+            "is_free_tier": config.total_credits == 0,
+            "last_checked": config.credits_last_checked.isoformat() if config.credits_last_checked else None,
+        }
+
+        if 'openrouter' in (config.api_base_url or '').lower():
+            try:
+                req = urllib.request.Request(
+                    'https://openrouter.ai/api/v1/auth/key',
+                    headers={
+                        'Authorization': f'Bearer {config.api_key}',
+                        'Content-Type': 'application/json',
+                    },
+                    method='GET',
+                )
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    result = _json.loads(resp.read().decode('utf-8'))
+                    data_obj = result.get('data', {})
+                    limit = float(data_obj.get('limit') or 0)
+                    usage = float(data_obj.get('usage') or 0)
+                    limit_remaining = data_obj.get('limit_remaining')
+                    if limit_remaining is not None:
+                        remaining = max(0.0, float(limit_remaining))
+                    else:
+                        remaining = max(0.0, limit - usage) if limit > 0 else 0.0
+                    is_free_tier = bool(data_obj.get('is_free_tier', limit == 0))
+
+                    config.total_credits = limit
+                    config.used_credits = usage
+                    config.remaining_credits = remaining
+                    config.credits_last_checked = timezone.now()
+                    config.save(update_fields=[
+                        'total_credits', 'used_credits', 'remaining_credits', 'credits_last_checked'
+                    ])
+
+                    credits_data = {
+                        "total_credits": limit,
+                        "used_credits": usage,
+                        "remaining_credits": remaining,
+                        "low_credit_threshold": config.low_credit_threshold,
+                        "is_low": (not is_free_tier) and remaining <= config.low_credit_threshold,
+                        "is_free_tier": is_free_tier,
+                        "last_checked": config.credits_last_checked.isoformat(),
+                        "label": data_obj.get('label', ''),
+                        "rate_limit": data_obj.get('rate_limit', {}),
+                    }
+            except (urllib.error.URLError, urllib.error.HTTPError, ValueError, OSError) as exc:
+                credits_data["error"] = f"Kredit tekshirishda xatolik: {str(exc)[:200]}"
+
+        return Response(credits_data)
+
+
+class CalculatorTextsView(APIView):
+    """Kalkulyator sahifasi matnlarini boshqarish (barcha tillar uchun)."""
+
+    def get_permissions(self):
+        if self.request.method in ['PUT', 'POST']:
+            return [IsSuperAdminOnly()]
+        from rest_framework.permissions import AllowAny
+        return [AllowAny()]
+
+    def get(self, request):
+        from .models import AIApiConfig
+        config = AIApiConfig.get_config()
+        lang = request.query_params.get('lang', 'uz')
+        saved_texts = config.calculator_texts if isinstance(config.calculator_texts, dict) else {}
+
+        base_default = DEFAULT_CALCULATOR_TEXTS.get(lang, DEFAULT_CALCULATOR_TEXTS['uz'])
+        lang_saved = saved_texts.get(lang, {}) if isinstance(saved_texts.get(lang), dict) else {}
+        merged = {**base_default, **lang_saved}
+
+        all_langs = sorted(set(list(DEFAULT_CALCULATOR_TEXTS.keys()) + list(saved_texts.keys())))
+        all_texts = {}
+        for k in all_langs:
+            d_k = DEFAULT_CALCULATOR_TEXTS.get(k, DEFAULT_CALCULATOR_TEXTS['uz'])
+            s_k = saved_texts.get(k, {}) if isinstance(saved_texts.get(k), dict) else {}
+            all_texts[k] = {**d_k, **s_k}
+
+        return Response({
+            "texts": merged,
+            "lang": lang,
+            "available_langs": all_langs,
+            "all_texts": all_texts,
+        })
+
+    def put(self, request):
+        from .models import AIApiConfig
+        config = AIApiConfig.get_config()
+        lang = str(request.data.get('lang', 'uz')).strip().lower()[:10]
+        texts = request.data.get('texts', {})
+        if not lang:
+            return Response({"error": "Til kodi ko'rsatilmagan"}, status=status.HTTP_400_BAD_REQUEST)
+        if not isinstance(texts, dict):
+            return Response({"error": "texts maydoniga dict kerak"}, status=status.HTTP_400_BAD_REQUEST)
+
+        cleaned = {str(k): str(v) for k, v in texts.items()}
+        saved = dict(config.calculator_texts) if isinstance(config.calculator_texts, dict) else {}
+        saved[lang] = cleaned
+        config.calculator_texts = saved
+        config.updated_by = request.user
+        config.save()
+
+        log_action(
+            request.user, 'settings_changed', 'calculator_texts',
+            details=f"Kalkulyator matnlari yangilandi (til: {lang})",
+            ip=get_client_ip(request),
+        )
+        return Response({
+            "success": True,
+            "message": f"Kalkulyator matnlari ({lang}) saqlandi",
+            "texts": cleaned,
+            "lang": lang,
+        })

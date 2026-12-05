@@ -73,6 +73,47 @@ class RegisterAPITests(BaseAPITestCase):
         }, format='json')
         self.assertEqual(resp.status_code, 400)
 
+    def test_register_duplicate_email_is_rejected(self):
+        """`email` model darajasida unique emas — dublikat ro'yxatdan o'tish
+        serializer validatsiyasi orqali to'xtatiladi (aks holda login email
+        orqali ishlamay qoladi)."""
+        resp = self.client.post(self.url, {
+            'username': 'vali2', 'email': 'ali@example.com',
+            'password': STRONG_PASSWORD, 'password2': STRONG_PASSWORD,
+        }, format='json')
+        self.assertEqual(resp.status_code, 400, resp.data)
+
+    def test_register_without_profession_succeeds(self):
+        """Rol tanlash bosqichisiz ham ro'yxatdan o'tish muvaffaqiyatli ishlaydi."""
+        resp = self.client.post(self.url, {
+            'username': 'umid', 'email': 'umid@example.com',
+            'first_name': 'Umid', 'last_name': 'Umidov',
+            'phone': '+998901112244',
+            'password': STRONG_PASSWORD, 'password2': STRONG_PASSWORD,
+        }, format='json')
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertIn('tokens', resp.data)
+
+    def test_register_with_minimal_fields_succeeds(self):
+        """Minimal maydonlar: faqat username + parol yetarli (ism, familiya,
+        telefon, email ixtiyoriy). Jarayon barcha uchun sodda bo'lishi kerak."""
+        resp = self.client.post(self.url, {
+            'username': 'minimal_user',
+            'password': STRONG_PASSWORD, 'password2': STRONG_PASSWORD,
+        }, format='json')
+        self.assertEqual(resp.status_code, 201, resp.data)
+        created = User.objects.get(username='minimal_user')
+        self.assertEqual(created.email, '')
+        self.assertEqual(created.phone, '')
+        self.assertEqual(created.profession, 'customer')
+        self.assertIn('tokens', resp.data)
+
+    def test_register_minimal_without_password2_is_rejected(self):
+        resp = self.client.post(self.url, {
+            'username': 'minimal2', 'password': STRONG_PASSWORD,
+        }, format='json')
+        self.assertEqual(resp.status_code, 400)
+
 
 class LoginAPITests(BaseAPITestCase):
     url = '/api/v1/auth/login/'
@@ -86,6 +127,17 @@ class LoginAPITests(BaseAPITestCase):
     def test_login_with_email(self):
         resp = self.client.post(self.url, {'username': 'ali@example.com', 'password': STRONG_PASSWORD}, format='json')
         self.assertEqual(resp.status_code, 200, resp.data)
+
+    def test_login_with_duplicate_email_does_not_crash(self):
+        """Bir xil email'li bir nechta yozuv bo'lsa ham `.get()` 500
+        (`MultipleObjectsReturned`) bermasligi kerak."""
+        User.objects.create_user(
+            username='ali2', email='ali@example.com', password=STRONG_PASSWORD,
+        )
+        resp = self.client.post(
+            self.url, {'username': 'ali@example.com', 'password': STRONG_PASSWORD}, format='json',
+        )
+        self.assertIn(resp.status_code, (200, 400))
 
     def test_login_wrong_password_is_rejected_and_logged(self):
         resp = self.client.post(self.url, {'username': 'ali', 'password': 'xato-parol'}, format='json')
@@ -121,6 +173,75 @@ class LoginAPITests(BaseAPITestCase):
         profile = self.client.get('/api/v1/auth/profile/')
         self.assertEqual(profile.status_code, 200)
         self.assertEqual(profile.data['username'], 'ali')
+
+
+class FirstLoginLimitGrantTests(BaseAPITestCase):
+    """Birinchi kirishda standart limit avtomatik berilishi (talab #3).
+
+    Super admin guruh uchun `is_default=True` paket belgilagan bo'lsa, u
+    foydalanuvchi birinchi kirishida avtomatik `UserLimit` sifatida beriladi.
+    """
+
+    url = '/api/v1/auth/login/'
+
+    def test_first_login_grants_group_default_limit(self):
+        from apps.payments.models import LimitPlan, UserLimit
+
+        default = LimitPlan.default_for_group('seller')
+        self.assertIsNotNone(default, "Seller uchun standart paket bo'lishi kerak")
+
+        self.user.last_login = None
+        self.user.save(update_fields=['last_login'])
+
+        resp = self.client.post(
+            self.url, {'username': 'ali', 'password': STRONG_PASSWORD}, format='json',
+        )
+        self.assertEqual(resp.status_code, 200, resp.data)
+
+        limit = UserLimit.objects.filter(user=self.user).first()
+        self.assertIsNotNone(limit, "Birinchi kirishda limit berilmadi")
+        self.assertEqual(limit.plan_id, default.id)
+        self.assertEqual(limit.quantity, default.quantity)
+
+    def test_second_login_does_not_duplicate_limit(self):
+        from apps.payments.models import UserLimit
+
+        self.client.post(self.url, {'username': 'ali', 'password': STRONG_PASSWORD}, format='json')
+        self.client.post(self.url, {'username': 'ali', 'password': STRONG_PASSWORD}, format='json')
+
+        self.assertEqual(UserLimit.objects.filter(user=self.user).count(), 1)
+
+    def test_each_group_gets_its_default_plan(self):
+        """Barcha foydalanuvchi guruhlari uchun to'g'ri ishlaydi (talab #7)."""
+        from apps.payments.models import LimitPlan, UserLimit
+
+        for group in ('customer', 'seller', 'builder', 'repairman', 'architect'):
+            User.objects.create_user(
+                username=f'u_{group}', password=STRONG_PASSWORD, profession=group,
+            )
+            resp = self.client.post(
+                self.url, {'username': f'u_{group}', 'password': STRONG_PASSWORD}, format='json',
+            )
+            self.assertEqual(resp.status_code, 200, f"{group}: {resp.data}")
+            user = User.objects.get(username=f'u_{group}')
+            limit = UserLimit.objects.filter(user=user).first()
+            self.assertIsNotNone(limit, f"{group} uchun limit berilmadi")
+            expected = LimitPlan.default_for_group(group)
+            self.assertEqual(limit.plan_id, expected.id)
+            self.assertEqual(limit.plan_type, expected.plan_type)
+
+    def test_super_admin_does_not_get_limit(self):
+        from apps.payments.models import UserLimit
+
+        admin = User.objects.create_user(
+            username='boss', password=STRONG_PASSWORD, profession='seller',
+            is_super_admin=True,
+        )
+        resp = self.client.post(
+            self.url, {'username': 'boss', 'password': STRONG_PASSWORD}, format='json',
+        )
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertFalse(UserLimit.objects.filter(user=admin).exists())
 
 
 class ProfileAPITests(BaseAPITestCase):
@@ -253,11 +374,12 @@ class AdminPrivilegeEscalationTests(BaseAPITestCase):
             username='target', email='target@example.com', password=STRONG_PASSWORD,
         )
 
-    def test_non_admin_gets_empty_admin_user_list(self):
+    def test_non_admin_cannot_list_admin_users(self):
+        """S-AUTHZ-1: admin bo'lmagan foydalanuvchi admin ro'yxatiga
+        kira olmaydi (markaziy `IsAdmin` permission — 403)."""
         self.authenticate()
         resp = self.client.get('/api/v1/auth/admin/users/')
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.data['count'], 0)
+        self.assertIn(resp.status_code, (401, 403))
 
     def test_admin_can_list_users(self):
         self.authenticate(self.admin)

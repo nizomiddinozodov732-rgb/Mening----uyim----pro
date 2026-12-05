@@ -1,11 +1,11 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useStore, api } from '@/store/useStore';
 import { useRouter } from 'next/navigation';
 import { 
   Settings as SettingsIcon, Globe, Lock, Bell, 
-  Palette, Save, ShieldAlert, Key, Check, Calculator
+  Palette, Save, ShieldAlert, Key, Check, Calculator, History
 } from 'lucide-react';
 
 // Kalkulyator narxlarining standart qiymatlari (backend bilan bir xil)
@@ -13,6 +13,17 @@ type CalculatorSettings = {
   usd_rate: number | string;
   construction: Record<string, number | string>;
   renovation: Record<string, number | string>;
+};
+
+type PriceHistoryItem = {
+  id: number;
+  changed_by: string;
+  section: string;
+  field_key: string;
+  field_label: string;
+  old_value: string;
+  new_value: string;
+  created_at: string;
 };
 
 const CALC_DEFAULTS: CalculatorSettings = {
@@ -103,6 +114,21 @@ export default function AdminSettingsPage() {
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(true);
   const [successMsg, setSuccessMsg] = useState('');
+  const [history, setHistory] = useState<PriceHistoryItem[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+
+  const loadHistory = useCallback(async () => {
+    setHistoryLoading(true);
+    try {
+      const res = await api.get('/dashboard/prices/history/');
+      setHistory(res.data || []);
+    } catch (err) {
+      console.error('Error fetching price history:', err);
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
 
   const [settings, setSettings] = useState({
     hero_title: "Orzuingizdagi uyni bugun toping",
@@ -137,7 +163,11 @@ export default function AdminSettingsPage() {
       })
       .catch((err) => console.error('Error fetching settings:', err))
       .finally(() => setFetching(false));
-  }, [currentUser, isAdmin, router]);
+
+    if (isSuperAdmin) {
+      loadHistory();
+    }
+  }, [currentUser, isAdmin, isSuperAdmin, router, loadHistory]);
 
   const handleChange = (key: string, value: any) => {
     setSettings(prev => ({ ...prev, [key]: value }));
@@ -157,9 +187,15 @@ export default function AdminSettingsPage() {
     setLoading(true);
     setSuccessMsg('');
     try {
-      await api.put('/dashboard/settings/', settings);
-      setSuccessMsg("Sozlamalar muvaffaqiyatli saqlandi!");
-      setTimeout(() => setSuccessMsg(''), 4000);
+      const res = await api.put('/dashboard/settings/', settings);
+      const priceChanges = res.data?.price_changes || 0;
+      setSuccessMsg(
+        priceChanges > 0
+          ? `Saqlandi! ${priceChanges} ta narx o'zgarishi tarixga yozildi va foydalanuvchilarga xabar berildi.`
+          : "Sozlamalar muvaffaqiyatli saqlandi!"
+      );
+      if (priceChanges > 0) loadHistory();
+      setTimeout(() => setSuccessMsg(''), 5000);
     } catch (err: any) {
       alert(err.response?.data?.error || "Sozlamalarni saqlashda xatolik yuz berdi");
     } finally {
@@ -168,6 +204,20 @@ export default function AdminSettingsPage() {
   };
 
   if (!isAdmin) return null;
+
+  // Narxlar va sozlamalarni faqat super administrator boshqaradi
+  if (!isSuperAdmin) {
+    return (
+      <div className="flex flex-col items-center justify-center gap-4 py-24 text-center">
+        <ShieldAlert className="text-rose-500" size={52} />
+        <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">Ruxsat etilmagan</h1>
+        <p className="text-slate-500 text-sm max-w-md">
+          Narxlar va narxlar ro&apos;yxatini faqat super administrator kiritadi va boshqaradi.
+          Bu amalni bajarish uchun super administrator huquqi talab qilinadi.
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-6 max-w-4xl">
@@ -181,13 +231,24 @@ export default function AdminSettingsPage() {
             {isSuperAdmin ? 'Bosh sahifa, aloqa va kalkulyator narxlari sozlamalari' : 'Kalkulyator hisob-kitoblarida ishlatiladigan narxlar'}
           </p>
         </div>
-        <button 
-          onClick={handleSave}
-          disabled={loading}
-          className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm transition-all shadow-lg shadow-blue-600/30 flex items-center gap-2 disabled:opacity-70"
-        >
-          <Save size={18} /> {loading ? 'Saqlanmoqda...' : 'Saqlash'}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => {
+              setShowHistory((v) => !v);
+              if (!showHistory) loadHistory();
+            }}
+            className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-white/5 dark:hover:bg-white/10 text-slate-700 dark:text-slate-200 font-bold text-sm transition-all flex items-center gap-2"
+          >
+            <History size={18} /> {showHistory ? 'Tarixni yashirish' : 'Narx tarixi'}
+          </button>
+          <button 
+            onClick={handleSave}
+            disabled={loading}
+            className="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold text-sm transition-all shadow-lg shadow-blue-600/30 flex items-center gap-2 disabled:opacity-70"
+          >
+            <Save size={18} /> {loading ? 'Saqlanmoqda...' : 'Saqlash'}
+          </button>
+        </div>
       </div>
 
       {successMsg && (
@@ -333,6 +394,46 @@ export default function AdminSettingsPage() {
               </div>
             ))}
           </div>
+
+          {/* Narx o'zgarishlari tarixi — faqat super admin uchun */}
+          {showHistory && (
+            <div className="bg-white dark:bg-white/[0.03] rounded-2xl border border-slate-200 dark:border-white/5 p-6 flex flex-col gap-4">
+              <h2 className="text-lg font-bold text-slate-800 dark:text-white flex items-center gap-2 border-b border-slate-100 dark:border-white/5 pb-4">
+                <History className="text-blue-500" size={20} /> Narx O&apos;zgarishlari Tarixi
+              </h2>
+
+              {historyLoading ? (
+                <p className="text-sm text-slate-500">Yuklanmoqda...</p>
+              ) : history.length === 0 ? (
+                <p className="text-sm text-slate-500">Hozircha narx o&apos;zgarishlari yo&apos;q.</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm text-left">
+                    <thead>
+                      <tr className="text-xs uppercase text-slate-400 border-b border-slate-100 dark:border-white/5">
+                        <th className="py-2 pr-4 font-bold">Vaqt</th>
+                        <th className="py-2 pr-4 font-bold">Narx nomi</th>
+                        <th className="py-2 pr-4 font-bold">Eski</th>
+                        <th className="py-2 pr-4 font-bold">Yangi</th>
+                        <th className="py-2 font-bold">Kim o&apos;zgartirdi</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {history.map((item) => (
+                        <tr key={item.id} className="border-b border-slate-50 dark:border-white/5">
+                          <td className="py-2.5 pr-4 text-slate-500 whitespace-nowrap">{item.created_at}</td>
+                          <td className="py-2.5 pr-4 text-slate-700 dark:text-slate-200 font-medium">{item.field_label}</td>
+                          <td className="py-2.5 pr-4 text-rose-500">{item.old_value}</td>
+                          <td className="py-2.5 pr-4 text-emerald-600 dark:text-emerald-400 font-semibold">{item.new_value}</td>
+                          <td className="py-2.5 text-slate-500">{item.changed_by}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

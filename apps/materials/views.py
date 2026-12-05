@@ -25,6 +25,14 @@ class MaterialStoreViewSet(viewsets.ModelViewSet):
             .annotate(materials_count=Count('materials'))
             .order_by('-rating', '-created_at')
         )
+        # `?mine=1` — faqat so'rov yuborgan foydalanuvchining do'konlari
+        # (e'lon berish formasida mavjud do'konni aniqlash uchun).
+        if self.request.query_params.get('mine') in ('1', 'true', 'yes'):
+            user = self.request.user
+            if user.is_authenticated:
+                qs = qs.filter(owner=user)
+            else:
+                qs = qs.none()
         if self.action == 'retrieve':
             # Batafsil ko'rinishda do'kon materiallari va ularning do'konini
             # oldindan yuklaymiz (nested serializerda N+1 oldini oladi).
@@ -39,7 +47,10 @@ class MaterialStoreViewSet(viewsets.ModelViewSet):
         return MaterialStoreSerializer
 
     def get_permissions(self):
-        if self.action in ['create', 'update', 'partial_update', 'destroy']:
+        # `@action(permission_classes=...)` e'tiborsiz qoldirilmasligi uchun
+        # `rate`/`delete_rating` ham autentifikatsiya talab qiladi (aks holda
+        # anonim so'rov `AnonymousUser` bilan 500 xato beradi — DoS vektori).
+        if self.action in ['create', 'update', 'partial_update', 'destroy', 'rate', 'delete_rating']:
             return [permissions.IsAuthenticated()]
         return [permissions.AllowAny()]
 
@@ -49,6 +60,11 @@ class MaterialStoreViewSet(viewsets.ModelViewSet):
             user.is_authenticated
             and (user.is_admin or user.is_super_admin or obj.owner_id == user.id)
         )
+
+    def perform_create(self, serializer):
+        # Do'kon egasi har doim so'rov yuborgan foydalanuvchi — egasini
+        # soxtalashtirishga yo'l qo'yilmaydi.
+        serializer.save(owner=self.request.user)
 
     def get_object(self):
         obj = super().get_object()
@@ -71,23 +87,25 @@ class MaterialStoreViewSet(viewsets.ModelViewSet):
 
         # MaterialStoreRating modeli yo'q — oddiy reyting saqlaymiz
         from apps.ratings.models import Rating
-        from apps.accounts.models import User as AuthUser
-        # Do'kon owner ni target_user sifatida ishlatamiz
-        if store.owner:
-            rating_obj, created = Rating.objects.update_or_create(
-                user=request.user, target_user=store.owner,
-                defaults={'stars': stars, 'comment': comment}
+        # Do'kon egasi bo'lmasa reytingni bog'lash imkonsiz — aniq xato qaytaramiz.
+        if not store.owner:
+            return Response(
+                {'error': "Bu do'konga reyting berish mumkin emas (egasi belgilanmagan)."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
-            store.owner.update_rating()
-            store.rating = store.owner.rating
-            store.save(update_fields=['rating'])
-            return Response({
-                'message': "Reyting saqlandi!",
-                'rating': store.rating,
-                'user_rating': {'stars': stars, 'comment': comment},
-            }, status=status.HTTP_200_OK if not created else status.HTTP_201_CREATED)
-        # Owner yo'q bo'lsa
-        return Response({'message': "Reyting saqlandi!", 'rating': store.rating})
+        # Do'kon owner ni target_user sifatida ishlatamiz
+        rating_obj, created = Rating.objects.update_or_create(
+            user=request.user, target_user=store.owner,
+            defaults={'stars': stars, 'comment': comment}
+        )
+        store.owner.update_rating()
+        store.rating = store.owner.rating
+        store.save(update_fields=['rating'])
+        return Response({
+            'message': "Reyting saqlandi!",
+            'rating': store.rating,
+            'user_rating': {'stars': stars, 'comment': comment},
+        }, status=status.HTTP_200_OK if not created else status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['get'])
     def ratings(self, request, pk=None):
@@ -119,7 +137,10 @@ class MaterialStoreViewSet(viewsets.ModelViewSet):
             from apps.ratings.models import Rating
             Rating.objects.filter(user=request.user, target_user=store.owner).delete()
             store.owner.update_rating()
-        return Response({'message': "Reyting o'chirildi"})
+            # Do'kon reytingini ham yangilaymiz (aks holda eski qiymat qolib ketadi).
+            store.rating = store.owner.rating
+            store.save(update_fields=['rating'])
+        return Response({'message': "Reyting o'chirildi", 'rating': store.rating})
 
 
 class MaterialViewSet(viewsets.ModelViewSet):
@@ -137,6 +158,33 @@ class MaterialViewSet(viewsets.ModelViewSet):
             user.is_authenticated
             and (user.is_admin or user.is_super_admin or obj.store.owner_id == user.id)
         )
+
+    def perform_create(self, serializer):
+        # Material faqat o'z do'koniga qo'shiladi (store maydonini soxtalashtirib
+        # boshqa birovning do'koniga material qo'shish mumkin emas).
+        store = serializer.validated_data.get('store')
+        user = self.request.user
+        if not (
+            user.is_admin or user.is_super_admin
+            or (store is not None and store.owner_id == user.id)
+        ):
+            raise PermissionDenied("Faqat o'z do'koningizga material qo'sha olasiz.")
+        # Limit tizimi: mahsulot qo'shishdan oldin kvotani real vaqtda
+        # tekshiramiz (limit tugagan/bo'lmasa HTTP 402 ko'tariladi).
+        from apps.payments.quota import enforce_quota
+        enforce_quota(user, 'material')
+        serializer.save()
+
+    def perform_update(self, serializer):
+        # Material boshqa birovning do'koniga ko'chirilmasligi kerak.
+        store = serializer.validated_data.get('store', serializer.instance.store)
+        user = self.request.user
+        if not (
+            user.is_admin or user.is_super_admin
+            or (store is not None and store.owner_id == user.id)
+        ):
+            raise PermissionDenied("Materialni faqat o'z do'koningizga ko'chira olasiz.")
+        serializer.save()
 
     def get_object(self):
         obj = super().get_object()

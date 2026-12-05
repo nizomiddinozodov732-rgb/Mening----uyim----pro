@@ -42,6 +42,22 @@ class PropertyBaseTestCase(TestCase):
             title='Sotilgan uy', property_type='house', price=200000, location='Toshkent',
             area=150, description='Tavsif', owner=self.seller, status='sold',
         )
+        # Limit tizimi paketga asoslangan: e'lon joylash uchun foydalanuvchida
+        # faol limit bo'lishi shart. Sotuvchi va boshqa foydalanuvchiga keng
+        # limit beramiz (e'lon yaratishga bog'liq testlar ishlashi uchun).
+        self._grant_limit(self.seller)
+        self._grant_limit(self.other)
+
+    def _grant_limit(self, user, quantity=50):
+        from apps.payments.models import LimitPlan, UserLimit
+        plan = LimitPlan.objects.create(
+            group=user.profession or 'customer', name='Test paketi',
+            quantity=quantity, duration_days=0, price='0.00',
+        )
+        return UserLimit.objects.create(
+            user=user, plan=plan, plan_type=plan.plan_type, name=plan.name,
+            quantity=quantity,
+        )
 
     def authenticate(self, user):
         token = str(RefreshToken.for_user(user).access_token)
@@ -138,17 +154,48 @@ class PropertyCreateTests(PropertyBaseTestCase):
     def test_anonymous_cannot_create(self):
         self.assertEqual(self.client.post('/api/v1/properties/', self.payload, format='json').status_code, 401)
 
-    def test_customer_cannot_create_listing(self):
+    def test_customer_can_create_listing_within_active_limit(self):
+        """Faol limit ichida har qanday foydalanuvchi (mijoz ham) e'lon joylay oladi."""
+        self._grant_limit(self.customer, quantity=3)
         self.authenticate(self.customer)
         resp = self.client.post('/api/v1/properties/', self.payload, format='json')
-        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.status_code, 201, resp.data)
+        self.assertEqual(Property.objects.get(pk=resp.data['id']).owner, self.customer)
 
-    def test_unsubscribed_seller_cannot_create_listing(self):
-        self.seller.is_subscribed = False
-        self.seller.save(update_fields=['is_subscribed'])
+    def test_listing_limit_blocks_after_limit_exhausted(self):
+        """Limit tugagach yangi e'lon 402 (to'lov talab qilinadi) qaytaradi."""
+        self._grant_limit(self.customer, quantity=1)
+        self.authenticate(self.customer)
+
+        resp1 = self.client.post('/api/v1/properties/', dict(self.payload, title='1-uy'), format='json')
+        self.assertEqual(resp1.status_code, 201, resp1.data)
+
+        resp2 = self.client.post('/api/v1/properties/', dict(self.payload, title='2-uy'), format='json')
+        self.assertEqual(resp2.status_code, 402, resp2.data)
+        self.assertEqual(resp2.data['code'], 'payment_required')
+        self.assertEqual(resp2.data['kind'], 'listing')
+
+    def test_only_superadmin_can_toggle_listing_payment(self):
+        """E'lon to'lovini faqat superadmin yoqib/o'chira oladi."""
+        self.seller.is_admin = True
+        self.seller.save(update_fields=['is_admin'])
         self.authenticate(self.seller)
-        resp = self.client.post('/api/v1/properties/', self.payload, format='json')
-        self.assertEqual(resp.status_code, 403)
+        resp_admin = self.client.put(
+            '/api/v1/dashboard/payments/settings/',
+            {'listing_payment_enabled': True, 'listing_fee': '30000'},
+            format='json',
+        )
+        self.assertEqual(resp_admin.status_code, 403)
+
+        self.seller.is_super_admin = True
+        self.seller.save(update_fields=['is_super_admin'])
+        resp_super = self.client.put(
+            '/api/v1/dashboard/payments/settings/',
+            {'listing_payment_enabled': True, 'listing_fee': '30000'},
+            format='json',
+        )
+        self.assertEqual(resp_super.status_code, 200, resp_super.data)
+        self.assertTrue(resp_super.data['listing_payment_enabled'])
 
     def test_subscribed_seller_creates_listing_and_becomes_owner(self):
         self.authenticate(self.seller)
@@ -269,3 +316,35 @@ class PropertyRatingTests(PropertyBaseTestCase):
         self.active.refresh_from_db()
         self.assertEqual(self.active.rating_count, 0)
         self.assertEqual(self.active.rating, 0.0)
+
+
+class PropertyImageUploadTests(PropertyBaseTestCase):
+    def _upload(self, names, primary_index='0'):
+        payload = {
+            'images': [SimpleUploadedFileStub(n, make_image_bytes(), 'image/png') for n in names],
+            'primary_index': primary_index,
+        }
+        return self.client.post(
+            f'/api/v1/properties/{self.active.id}/upload_images/', payload, format='multipart',
+        )
+
+    def test_upload_images_keeps_single_primary_image(self):
+        """Yangi asosiy rasm tanlanganda avvalgi asosiy rasm bekor qilinadi."""
+        self.authenticate(self.seller)
+        self.assertEqual(self._upload(['a.png', 'b.png'], '0').status_code, 200)
+        self.assertEqual(PropertyImage.objects.filter(property=self.active, is_primary=True).count(), 1)
+
+        self.assertEqual(self._upload(['c.png'], '0').status_code, 200)
+        primaries = PropertyImage.objects.filter(property=self.active, is_primary=True)
+        self.assertEqual(primaries.count(), 1)
+        self.assertEqual(primaries.first().order, 2)
+        self.active.images.all().delete()
+
+    def test_upload_images_without_files_returns_400(self):
+        self.authenticate(self.seller)
+        resp = self.client.post(f'/api/v1/properties/{self.active.id}/upload_images/', {}, format='multipart')
+        self.assertEqual(resp.status_code, 400)
+
+    def test_non_owner_cannot_upload_images(self):
+        self.authenticate(self.other)
+        self.assertEqual(self._upload(['x.png']).status_code, 403)

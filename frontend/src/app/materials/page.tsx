@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { api, useStore } from '@/store/useStore';
-import { Store, Search, ArrowRight, Package, Star, X, MessageSquare, AlertTriangle } from 'lucide-react';
+import { Store, Search, ArrowRight, Package, Star, X, MessageSquare, AlertTriangle, Plus } from 'lucide-react';
 import Link from 'next/link';
 import MapComponent from '@/components/MapComponent';
 import WishlistButton from '@/components/WishlistButton';
@@ -98,6 +98,12 @@ export default function Materials() {
             <option value="price_asc">Arzonroq</option>
             <option value="price_desc">Qimmatroq</option>
           </select>
+          {isLoggedIn && (
+            <Link href="/materials/add"
+              className="px-5 py-2.5 rounded-xl text-sm font-bold bg-cyan-600 hover:bg-cyan-500 text-white shadow-md shadow-cyan-600/20 transition-all flex items-center gap-2 shrink-0 whitespace-nowrap">
+              <Plus size={16} /> E&apos;lon berish
+            </Link>
+          )}
         </div>
       </div>
 

@@ -30,7 +30,7 @@ interface Property {
 }
 
 export default function Properties() {
-  const { user } = useStore();
+  const { isLoggedIn } = useStore();
   const [properties, setProperties] = useState<Property[]>([]);
   const [loading, setLoading]       = useState(true);
   const [filters, setFilters]       = useState({
@@ -137,10 +137,10 @@ export default function Properties() {
               </button>
             ))}
           </div>
-          {user?.profession !== 'customer' && (
+          {isLoggedIn && (
             <Link href="/properties/add"
               className="btn btn-primary px-4 py-2.5 rounded-xl text-sm flex items-center gap-1.5">
-              <Plus size={15} /> E&apos;lon joylash
+              <Plus size={15} /> E&apos;lon berish
             </Link>
           )}
         </div>

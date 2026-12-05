@@ -62,12 +62,14 @@ class PropertyViewSet(viewsets.ModelViewSet):
         return obj
 
     def perform_create(self, serializer):
-        user = self.request.user
-        if user.profession == 'customer':
-            raise PermissionDenied("Oddiy mijozlar e'lon joylay olmaydi. Faqat mutaxassislar qidirishingiz mumkin.")
-        if not user.is_subscribed and not (user.is_admin or user.is_super_admin):
-            raise PermissionDenied("E'lon qo'shish uchun avval obuna bo'lishingiz kerak.")
-        serializer.save(owner=user)
+        # Limit tizimi: e'lon joylashdan oldin kvotani real vaqtda tekshiramiz.
+        # Faol limit tugagan/bo'lmasa `PaymentRequired` (HTTP 402) ko'tariladi
+        # va foydalanuvchiga paket sotib olish taklif qilinadi.
+        from apps.payments.quota import enforce_quota
+        enforce_quota(self.request.user, 'listing')
+        # E'lon egasi har doim so'rov yuboruvchi foydalanuvchi bo'ladi
+        # (egasini soxtalashtirishga yo'l qo'yilmaydi).
+        serializer.save(owner=self.request.user)
 
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
@@ -245,8 +247,24 @@ class PropertyViewSet(viewsets.ModelViewSet):
         if prop.owner != request.user:
             return Response({'error': 'Ruxsat yo\'q'}, status=403)
         images = request.FILES.getlist('images')
+        if not images:
+            return Response({'error': 'Rasm tanlanmagan.'}, status=status.HTTP_400_BAD_REQUEST)
         # V-9: rasm turi va hajmi allowlist orqali tekshiriladi
         validate_uploaded_images(images)
+        # Foydalanuvchi tanlagan asosiy (cover) rasm indeksi
+        try:
+            primary_index = int(request.data.get('primary_index', 0))
+        except (TypeError, ValueError):
+            primary_index = 0
+        if primary_index < 0 or primary_index >= len(images):
+            primary_index = 0
+        # Yangi asosiy rasm tanlanganda avvalgi asosiy rasmlarni bekor qilamiz —
+        # aks holda bir nechta `is_primary=True` rasm qolib ketadi.
+        PropertyImage.objects.filter(property=prop, is_primary=True).update(is_primary=False)
+        # Yangi rasmlar tartibi mavjud rasmlardan keyin davom etadi.
+        start = PropertyImage.objects.filter(property=prop).count()
         for i, img in enumerate(images):
-            PropertyImage.objects.create(property=prop, image=img, order=i)
+            PropertyImage.objects.create(
+                property=prop, image=img, order=start + i, is_primary=(i == primary_index),
+            )
         return Response({'message': f'{len(images)} rasm yuklandi'})

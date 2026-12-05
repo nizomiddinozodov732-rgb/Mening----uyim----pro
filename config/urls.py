@@ -19,6 +19,7 @@ urlpatterns = [
     path('api/v1/complaints/', include('apps.complaints.urls')),
     path('api/v1/calculator/', include('apps.calculator.urls')),
     path('api/v1/dashboard/', include('apps.dashboard.urls')),
+    path('api/v1/ai/', include('apps.ai.urls')),
 ]
 
 # Yuklangan fayllar (rasmlar) — DEBUG=0 bo'lganda ham xizmat qiladi

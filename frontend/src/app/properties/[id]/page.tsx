@@ -6,7 +6,7 @@ import { api, useStore } from '@/store/useStore';
 import {
   MapPin, Bed, Bath, Expand, MessageSquare, PhoneCall, Video, Star,
   ChevronLeft, ShieldCheck, Sparkles, CheckCircle2, AlertCircle, Trash2,
-  Eye, Calendar, Home, AlertTriangle, Pencil
+  Eye, Calendar, Home, AlertTriangle, Pencil, ZoomIn
 } from 'lucide-react';
 import Link from 'next/link';
 import RatingStars from '@/components/RatingStars';
@@ -14,6 +14,8 @@ import WishlistButton from '@/components/WishlistButton';
 import RatingSection from '@/components/RatingSection';
 import ReportModal from '@/components/ReportModal';
 import ConfirmDeleteModal from '@/components/ConfirmDeleteModal';
+import ImageGallery, { type GalleryImage } from '@/components/ImageGallery';
+import { getYouTubeEmbedUrl } from '@/lib/video';
 
 interface RatingItem {
   id: number;
@@ -39,6 +41,7 @@ interface Property {
   description: string;
   features: string[];
   video_url?: string;
+  video_file?: string | null;
   views_count: number;
   rating: number;
   rating_count: number;
@@ -76,6 +79,10 @@ export default function PropertyDetail() {
   const [rateSuccess, setRateSuccess] = useState<string | null>(null);
   const [rateError,   setRateError]   = useState<string | null>(null);
   const [reportOpen,  setReportOpen]  = useState(false);
+
+  /* ── Rasm galereyasi ──────────────────────────────────── */
+  const [galleryOpen,  setGalleryOpen]  = useState(false);
+  const [galleryIndex, setGalleryIndex] = useState(0);
 
   /* ── O'chirish ─────────────────────────────────────────── */
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -200,6 +207,14 @@ export default function PropertyDetail() {
     ? `https://maps.google.com/maps?q=${property.latitude},${property.longitude}&z=15&output=embed`
     : `https://maps.google.com/maps?q=${encodeURIComponent(property.location)}&z=14&output=embed`;
 
+  /* ── Galereya va video ────────────────────────────────── */
+  const galleryImages: GalleryImage[] = property.images.map((img, i) => ({
+    src: img.image, alt: `${property.title} — rasm ${i + 1}`,
+  }));
+  const activeIndex = Math.max(0, property.images.findIndex(img => img.image === activeImage));
+  const youTubeEmbed = getYouTubeEmbedUrl(property.video_url || '');
+  const hasVideo = !!(property.video_file || property.video_url);
+
   return (
     <div className="flex flex-col gap-8 py-6">
 
@@ -223,12 +238,21 @@ export default function PropertyDetail() {
         <div className="lg:col-span-2 flex flex-col gap-6">
 
           {/* Hero image */}
-          <div className="relative h-[380px] md:h-[480px] rounded-2xl overflow-hidden border border-[var(--border)] bg-[var(--bg-2)]">
+          <div
+            className={`relative h-[380px] md:h-[480px] rounded-2xl overflow-hidden border border-[var(--border)] bg-[var(--bg-2)] ${property.images.length > 0 ? 'cursor-zoom-in' : ''}`}
+            onClick={() => { if (property.images.length > 0) { setGalleryIndex(activeIndex); setGalleryOpen(true); } }}
+          >
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={activeImage || fallback} alt={property.title}
               className="w-full h-full object-cover" />
             {/* Overlay gradient */}
             <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent" />
+            {/* Galereyani ochish */}
+            {property.images.length > 0 && (
+              <span className="absolute top-4 right-4 z-10 px-3 py-1.5 rounded-full bg-black/50 hover:bg-black/70 text-white text-xs font-semibold flex items-center gap-1.5 backdrop-blur-sm transition-all">
+                <ZoomIn size={14} /> {property.images.length} rasm
+              </span>
+            )}
             {/* TOP badge */}
             {property.rating >= 4.0 && property.rating_count > 0 && (
               <span className="absolute top-4 left-4 px-3 py-1.5 rounded-full bg-gradient-to-r from-amber-500 to-orange-500 text-white font-extrabold text-xs flex items-center gap-1.5 shadow-xl">
@@ -246,8 +270,9 @@ export default function PropertyDetail() {
           {/* Thumbnail strip */}
           {property.images.length > 1 && (
             <div className="flex gap-3 overflow-x-auto pb-1 hide-scrollbar">
-              {property.images.map(img => (
-                <button key={img.id} type="button" onClick={() => setActiveImage(img.image)}
+              {property.images.map((img, i) => (
+                <button key={img.id} type="button"
+                  onClick={() => { setActiveImage(img.image); setGalleryIndex(i); setGalleryOpen(true); }}
                   className={`w-20 h-14 rounded-xl overflow-hidden shrink-0 border-2 transition-all ${
                     activeImage === img.image ? 'border-blue-500 opacity-100' : 'border-transparent opacity-50 hover:opacity-80'
                   }`}>
@@ -336,6 +361,36 @@ export default function PropertyDetail() {
               </p>
             </div>
           </div>
+
+          {/* ═══ Video ═══ */}
+          {hasVideo && (
+            <div className="card rounded-2xl p-6 flex flex-col gap-4">
+              <h2 className="text-base font-bold text-[var(--text)] flex items-center gap-2">
+                <Video size={18} className="text-blue-500" /> Video
+              </h2>
+              {youTubeEmbed ? (
+                <div className="rounded-2xl overflow-hidden border border-[var(--border)] aspect-video bg-black">
+                  <iframe
+                    src={youTubeEmbed}
+                    title="YouTube video"
+                    className="w-full h-full"
+                    style={{ border: 0 }}
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    allowFullScreen
+                  />
+                </div>
+              ) : property.video_file ? (
+                <div className="rounded-2xl overflow-hidden border border-[var(--border)] bg-black">
+                  <video src={property.video_file} controls playsInline preload="metadata" className="w-full max-h-[480px]" />
+                </div>
+              ) : (
+                <a href={property.video_url} target="_blank" rel="noopener noreferrer"
+                  className="text-sm text-blue-600 hover:underline break-all">
+                  {property.video_url}
+                </a>
+              )}
+            </div>
+          )}
 
           {/* ═══ Reyting bo'limi ═══ */}
           {/* ═══ Reyting bo'limi — RatingSection komponenti ═══ */}
@@ -458,6 +513,20 @@ export default function PropertyDetail() {
         targetId={property.id}
         targetTitle={property.title}
         accusedId={property.owner.id}
+      />
+
+      {/* Rasm galereyasi (lightbox) */}
+      <ImageGallery
+        images={galleryImages}
+        index={galleryIndex}
+        open={galleryOpen}
+        onClose={() => setGalleryOpen(false)}
+        onIndexChange={i => {
+          setGalleryIndex(i);
+          const img = property.images[i];
+          if (img) setActiveImage(img.image);
+        }}
+        title={property.title}
       />
 
       {/* Delete confirmation */}

@@ -2,12 +2,15 @@
 
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { api } from '@/store/useStore';
-import { Star, Compass, ShieldCheck, Search, PenTool, Layers } from 'lucide-react';
+import { Star, Compass, ShieldCheck, Search, PenTool, Layers, Plus } from 'lucide-react';
+import Avatar from '@/components/Avatar';
 
 interface ServiceProvider {
   id: number;
-  user: { id: number; username: string; first_name: string; last_name: string; phone: string; avatar: string | null; rating: number; rating_count: number; profession: string; profession_display: string; is_verified?: boolean; };
+  kind: string;
+  user: { id: number; username: string; first_name: string; last_name: string; phone: string; avatar: string | null; initials?: string; avatar_color?: string; rating: number; rating_count: number; profession: string; profession_display: string; is_verified?: boolean; };
   specialization: string; experience_years: number; bio: string; hourly_rate: string; skills: string[];
 }
 
@@ -29,10 +32,12 @@ export default function Architects() {
 
   useEffect(() => {
     setLoading(true);
-    api.get('/services/providers/', { params: { profession: 'architect' } })
+    // E'lon turi (`kind`) bo'yicha — foydalanuvchi bir vaqtda bir nechta
+    // rolni egallashi mumkin.
+    api.get('/services/providers/', { params: { kind: 'architect' } })
       .then(r => {
         const all = r.data.results || r.data || [];
-        setArchitects(all.filter((a: ServiceProvider) => a.user.profession === 'architect'));
+        setArchitects(all.filter((a: ServiceProvider) => a.kind === 'architect'));
       })
       .catch(console.error).finally(() => setLoading(false));
   }, []);
@@ -51,11 +56,17 @@ export default function Architects() {
           </h1>
           <p className="text-sm text-[var(--text-3)] mt-1">Orzuingizdagi uyning mukammal loyihasini yaratuvchi professionallar</p>
         </div>
-        <div className="relative w-full sm:w-72">
-          <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-3)] pointer-events-none" />
-          <input type="text" placeholder="Ism bo'yicha izlash..."
-            value={search} onChange={e => setSearch(e.target.value)}
-            className="glass-input pl-9 pr-3 py-2.5" />
+        <div className="flex flex-col sm:flex-row items-center gap-3 w-full sm:w-auto">
+          <div className="relative w-full sm:w-72">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-3)] pointer-events-none" />
+            <input type="text" placeholder="Ism bo'yicha izlash..."
+              value={search} onChange={e => setSearch(e.target.value)}
+              className="glass-input pl-9 pr-3 py-2.5" />
+          </div>
+          <Link href="/services/add?kind=architect"
+            className="px-5 py-2.5 rounded-xl text-sm font-bold bg-violet-600 hover:bg-violet-500 text-white shadow-md shadow-violet-600/20 transition-all flex items-center gap-2 shrink-0 whitespace-nowrap">
+            <Plus size={16} /> E&apos;lon berish
+          </Link>
         </div>
       </div>
 
@@ -85,11 +96,8 @@ export default function Architects() {
                 </div>
                 {/* Avatar */}
                 <div className="absolute bottom-0 left-1/2 -translate-x-1/2 translate-y-1/2">
-                  <div className="w-20 h-20 rounded-2xl overflow-hidden border-4 border-[var(--surface)] shadow-xl bg-[var(--bg-2)]">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={a.user.avatar || 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=200'}
-                      alt={a.user.username} className="w-full h-full object-cover" />
-                  </div>
+                  <Avatar user={a.user} size={80} rounded="rounded-2xl"
+                    className="border-4 border-[var(--surface)] shadow-xl" />
                 </div>
               </div>
 

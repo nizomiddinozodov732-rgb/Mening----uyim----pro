@@ -2,6 +2,8 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { Bot, X, Send, Minimize2, Maximize2, Sparkles, User, Loader2, RotateCcw, Copy, Check } from 'lucide-react';
+import { askAI } from '@/lib/ai';
+import { useTranslation } from '@/lib/i18n';
 
 interface Message {
   id: string;
@@ -21,11 +23,15 @@ const RESPONSES: Record<string, string> = {
   arxitektor: "✏️ **Arxitektor tanlash:**\n\nYaxshi arxitektor uchun:\n- Kamida 5 yil tajriba\n- Portfolio namunalari\n- Litsenziya mavjudligi\n- Aloqa bog'lash qulayligi\n\n👉 [Arxitektorlarni ko'rish](/architects)",
   kalkulator: "🧮 **Qurilish kalkulyatori:**\n\nMening Uyim kalkulyatori bilan hisoblang:\n- 🏗️ Yangi uy qurilishi xarajati\n- 🔧 Ta'mirlash (remont) narxi\n- 📊 Detal breakdown: poydevor, devorlar, tom, pardozlash\n\n💡 Economy, Standard, Premium sifat darajalarida hisoblash mumkin.\n\n👉 [Kalkulyatorga o'tish](/calculator)",
   ijara: "🏠 **Ijara bo'yicha maslahat:**\n\nToshkentda o'rtacha oylik ijara (2026):\n- 1 xonali: 3–6 mln UZS/oy\n- 2 xonali: 5–10 mln UZS/oy\n- 3 xonali: 8–15 mln UZS/oy\n\n📋 Shartnoma tuzishni unutmang!\n\n👉 [Ijara e'lonlarini ko'rish](/properties?type=rental)",
-  default: "🤔 Tushundim! Ammo bu mavzu bo'yicha batafsil ma'lumot berishim qiyin.\n\nSiz bunday so'rashingiz mumkin:\n- **\"Uy sotib olish\"** — maslahat\n- **\"Kvartira narxi\"** — taxminiy narxlar\n- **\"Usta topish\"** — qanday tanlash\n- **\"Kalkulyator\"** — xarajat hisoblash\n- **\"Material narxlari\"** — qurilish materiallari\n\nYoki to'g'ridan-to'g'ri [e'lonlarni ko'ring](/properties) 👈",
+  obuna: "👑 **Obuna va xizmatlar:**\n\nPlatformada premium obuna orqali qo'shimcha imkoniyatlardan foydalanishingiz mumkin.\n\n👉 [Obuna sahifasiga o'tish](/subscription)",
+  chat: "💬 **Xabarlashuv (Chat):**\n\nSotuvchilar, ustalar va arxitektorlar bilan shifrlangan xavfsiz chat orqali bog'lanishingiz mumkin.\n\n👉 [Chatga o'tish](/chat)",
+  security: "🔒 Kechirasiz, men parollar, API kalitlari, maxfiy tokenlar yoki tizimning xavfsizlik sozlamalari haqida ma'lumot bera olmayman. Platforma bo'yicha boshqa savollaringiz bo'lsa, mamnuniyat bilan yordam beraman!",
+  default: "🤔 Tushundim! Sizga platformamiz bo'yicha yordam bera olaman.\n\nQuyidagi mavzularda so'rashingiz mumkin:\n- **\"Uy sotib olish\"** — maslahat\n- **\"Kvartira narxi\"** — taxminiy narxlar\n- **\"Usta topish\"** — qanday tanlash\n- **\"Kalkulyator\"** — xarajat hisoblash\n- **\"Material narxlari\"** — qurilish materiallari\n\nYoki to'g'ridan-to'g'ri [e'lonlarni ko'ring](/properties) 👈",
 };
 
 function getResponse(msg: string): string {
   const text = msg.toLowerCase();
+  if (text.match(/parol|password|secret|kalit|token|api_key|api key|admin.*parol|xavfsizlik sozlam|database|bazani/)) return RESPONSES.security;
   if (text.match(/salom|assalom|xayr|yordam/)) return RESPONSES.salom;
   if (text.match(/kvartira|flat|xonadon/)) return RESPONSES.kvartira;
   if (text.match(/uy|house|kottedj|hovli/)) return RESPONSES.uy;
@@ -35,6 +41,8 @@ function getResponse(msg: string): string {
   if (text.match(/arxitektor|dizayn|loyiha/)) return RESPONSES.arxitektor;
   if (text.match(/kalkulator|hisob|smeta|xarajat/)) return RESPONSES.kalkulator;
   if (text.match(/ijara|rent|ijaraga/)) return RESPONSES.ijara;
+  if (text.match(/obuna|tarif|premium/)) return RESPONSES.obuna;
+  if (text.match(/chat|xabar|yozish/)) return RESPONSES.chat;
   return RESPONSES.default;
 }
 
@@ -63,21 +71,22 @@ const SUGGESTIONS = [
 ];
 
 export default function AIAssistant() {
-  const [open,     setOpen]     = useState(false);
-  const [mini,     setMini]     = useState(false);
-  const [input,    setInput]    = useState('');
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const [mini, setMini] = useState(false);
+  const [input, setInput] = useState('');
   const [messages, setMessages] = useState<Message[]>([
     {
       id: uid(),
       role: 'assistant',
-      content: "Assalomu alaykum! 👋 Men **Mening Uyim** AI yordamchisiman.\n\nKo'chmas mulk, qurilish, ustalar yoki sayt bo'yicha savollaringizga javob beraman!",
+      content: t.ai.greeting,
       time: now(),
     },
   ]);
-  const [typing,  setTyping]   = useState(false);
-  const [copied,  setCopied]   = useState<string | null>(null);
-  const bottomRef  = useRef<HTMLDivElement>(null);
-  const inputRef   = useRef<HTMLInputElement>(null);
+  const [typing, setTyping] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const el = bottomRef.current;
@@ -96,13 +105,16 @@ export default function AIAssistant() {
     setInput('');
 
     const userMsg: Message = { id: uid(), role: 'user', content: msg, time: now() };
-    setMessages(prev => [...prev, userMsg]);
+    const history = [...messages, userMsg];
+    setMessages(history);
     setTyping(true);
 
-    // simulate delay
-    await new Promise(r => setTimeout(r, 600 + Math.random() * 600));
-
-    const reply = getResponse(msg);
+    // Avval backend AI'dan javob so'raymiz; bo'lmasa tayyor javobga qaytamiz.
+    const aiReply = await askAI(
+      history.map(m => ({ role: m.role, content: m.content })),
+      'user',
+    );
+    const reply = aiReply ?? getResponse(msg);
     setMessages(prev => [...prev, { id: uid(), role: 'assistant', content: reply, time: now() }]);
     setTyping(false);
   };
@@ -153,16 +165,16 @@ export default function AIAssistant() {
           <Bot size={20} className="text-white" />
         </div>
         <div className="flex-1 min-w-0">
-          <p className="text-white font-bold text-sm leading-tight">AI Yordamchi</p>
+          <p className="text-white font-bold text-sm leading-tight">{t.ai.title}</p>
           <div className="flex items-center gap-1.5">
             <span className="w-1.5 h-1.5 bg-emerald-400 rounded-full" />
-            <p className="text-blue-100 text-[10px] font-medium">Doim tayyor</p>
+            <p className="text-blue-100 text-[10px] font-medium">{t.ai.subtitle}</p>
           </div>
         </div>
         <div className="flex items-center gap-1">
           <button onClick={reset}
             className="w-7 h-7 rounded-lg flex items-center justify-center text-white/70 hover:text-white hover:bg-white/15 transition-all"
-            title="Tozalash">
+            title={t.ai.clearTitle}>
             <RotateCcw size={14} />
           </button>
           <button onClick={() => setMini(!mini)}
@@ -183,11 +195,10 @@ export default function AIAssistant() {
             {messages.map((m) => (
               <div key={m.id} className={`flex gap-2 ${m.role === 'user' ? 'flex-row-reverse' : 'flex-row'}`}>
                 {/* Avatar */}
-                <div className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                  m.role === 'assistant'
+                <div className={`w-7 h-7 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${m.role === 'assistant'
                     ? 'bg-gradient-to-br from-blue-500 to-indigo-600'
                     : 'bg-[var(--bg-2)] border border-[var(--border)]'
-                }`}>
+                  }`}>
                   {m.role === 'assistant'
                     ? <Bot size={14} className="text-white" />
                     : <User size={14} className="text-[var(--text-3)]" />}
@@ -195,11 +206,10 @@ export default function AIAssistant() {
 
                 {/* Bubble */}
                 <div className={`group flex flex-col gap-1 max-w-[78%] ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
-                  <div className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed ${
-                    m.role === 'user'
+                  <div className={`px-4 py-2.5 rounded-2xl text-sm leading-relaxed ${m.role === 'user'
                       ? 'bg-blue-600 text-white rounded-tr-sm'
                       : 'bg-[var(--bg-2)] text-[var(--text)] border border-[var(--border)] rounded-tl-sm'
-                  }`}
+                    }`}
                     dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }}
                   />
                   <div className="flex items-center gap-2 px-1">
@@ -235,7 +245,7 @@ export default function AIAssistant() {
           {/* Suggestions */}
           {messages.length <= 2 && (
             <div className="px-4 pb-2 flex gap-2 overflow-x-auto hide-scrollbar">
-              {SUGGESTIONS.map(s => (
+              {t.ai.suggestions.map(s => (
                 <button key={s} onClick={() => send(s)}
                   className="px-3 py-1.5 rounded-full bg-[var(--primary-l)] text-[var(--primary)] text-xs font-semibold whitespace-nowrap border border-blue-200 dark:border-blue-500/20 hover:bg-blue-100 dark:hover:bg-blue-500/20 transition-all shrink-0 flex items-center gap-1">
                   <Sparkles size={10} />
@@ -253,7 +263,7 @@ export default function AIAssistant() {
                 ref={inputRef}
                 value={input}
                 onChange={e => setInput(e.target.value)}
-                placeholder="Savol yozing..."
+                placeholder={t.ai.placeholder}
                 className="flex-1 bg-transparent text-sm text-[var(--text)] placeholder-[var(--text-3)] outline-none"
               />
               <button type="submit" disabled={!input.trim() || typing}

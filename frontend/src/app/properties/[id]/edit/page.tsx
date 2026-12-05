@@ -7,9 +7,11 @@ import { api, useStore } from '@/store/useStore';
 import {
   ArrowLeft, CheckCircle2, Upload, X, ImagePlus,
   MapPin, Home, DollarSign, Ruler, Bed, Bath,
-  FileText, Video, Layers, AlertCircle,
-  Star, Navigation, Info, Save, ShieldAlert, Loader2,
+  FileText, Layers, AlertCircle,
+  Star, Navigation, Info, Save, ShieldAlert, Loader2, ZoomIn,
 } from 'lucide-react';
+import VideoUploader from '@/components/VideoUploader';
+import ImageGallery, { type GalleryImage } from '@/components/ImageGallery';
 
 /* ─── Konstantalar (add sahifasi bilan bir xil) ─────────── */
 const FEATURES_LIST = [
@@ -65,12 +67,19 @@ export default function EditProperty() {
   const [features,     setFeatures]     = useState<string[]>([]);
   const [customFeature,setCustomFeature]= useState('');
   const [videoUrl,     setVideoUrl]     = useState('');
+  const [videoFile,    setVideoFile]    = useState<File | null>(null);
+  const [existingVideoUrl, setExistingVideoUrl] = useState<string | null>(null);
+  const [removeExistingVideo, setRemoveExistingVideo] = useState(false);
   const [status,       setStatus]       = useState('active');
 
   /* ── Rasmlar ──────────────────────────────────────────── */
   const [existing,    setExisting]    = useState<ExistingImage[]>([]);
   const [newFiles,    setNewFiles]    = useState<File[]>([]);
   const [newPreviews, setNewPreviews] = useState<string[]>([]);
+
+  /* ── Rasm galereyasi (lightbox) ───────────────────────── */
+  const [galleryOpen,  setGalleryOpen]  = useState(false);
+  const [galleryIndex, setGalleryIndex] = useState(0);
 
   /* ── Saqlash ──────────────────────────────────────────── */
   const [saving,  setSaving]  = useState(false);
@@ -98,6 +107,7 @@ export default function EditProperty() {
         setDescription(p.description || '');
         setFeatures(Array.isArray(p.features) ? p.features : []);
         setVideoUrl(p.video_url || '');
+        setExistingVideoUrl(p.video_file || null);
         setStatus(p.status || 'active');
         setExisting(p.images || []);
       } catch (err: unknown) {
@@ -135,8 +145,22 @@ export default function EditProperty() {
   }, [existing.length, newFiles.length]);
 
   const removeNewFile = (i: number) => {
+    setNewPreviews(prev => {
+      const url = prev[i];
+      if (url?.startsWith('blob:')) URL.revokeObjectURL(url);
+      return prev.filter((_, idx) => idx !== i);
+    });
     setNewFiles(prev => prev.filter((_, idx) => idx !== i));
-    setNewPreviews(prev => prev.filter((_, idx) => idx !== i));
+  };
+
+  /* Galereyadagi rasmni o'chirish (mavjud yoki yangi) */
+  const removeImageFromGallery = (i: number) => {
+    if (i < existing.length) {
+      setExisting(prev => prev.filter((_, idx) => idx !== i));
+    } else {
+      removeNewFile(i - existing.length);
+    }
+    setGalleryOpen(false);
   };
 
   const toggleFeature = (f: string) =>
@@ -178,7 +202,14 @@ export default function EditProperty() {
       fd.append('status',        status);
       if (latitude)  fd.append('latitude',  latitude);
       if (longitude) fd.append('longitude', longitude);
-      if (videoUrl)  fd.append('video_url', videoUrl);
+      // Video: mahalliy fayl ustuvor, aks holda YouTube havolasi.
+      // Saqlangan video faylni o'chirish bayrog'i fayl almashtirilmaganda yuboriladi.
+      if (videoFile) {
+        fd.append('video_file', videoFile);
+      } else {
+        if (videoUrl)            fd.append('video_url', videoUrl);
+        if (removeExistingVideo) fd.append('remove_video_file', 'true');
+      }
       fd.append('features', JSON.stringify(features));
       // Saqlab qolinadigan mavjud rasmlar
       fd.append('keep_image_ids', JSON.stringify(existing.map(i => i.id)));
@@ -187,6 +218,8 @@ export default function EditProperty() {
 
       await api.patch(`/properties/${id}/`, fd, {
         headers: { 'Content-Type': 'multipart/form-data' },
+        // Video/rasm yuklash uzun vaqt olishi mumkin — timeout'ni oshiramiz
+        timeout: 120000,
       });
 
       setSuccess(true);
@@ -262,6 +295,12 @@ export default function EditProperty() {
   );
 
   const isLand = propertyType === 'land';
+
+  /* Galereya uchun barcha rasmlar: mavjud + yangi yuklanayotgan */
+  const galleryImages: GalleryImage[] = [
+    ...existing.map((img, i) => ({ src: img.image, alt: `Rasm ${i + 1}` })),
+    ...newPreviews.map((src, i) => ({ src, alt: `Yangi rasm ${i + 1}` })),
+  ];
 
   return (
     <div className="max-w-3xl mx-auto py-8 flex flex-col gap-6">
@@ -445,13 +484,15 @@ export default function EditProperty() {
           </div>
         )}
 
-        <div className="flex flex-col gap-2">
-          <label className="text-sm font-semibold text-[var(--text-2)] flex items-center gap-1">
-            <Video size={14} /> Video havolasi (ixtiyoriy)
-          </label>
-          <input type="url" placeholder="https://youtube.com/watch?v=..." value={videoUrl}
-            onChange={e => setVideoUrl(e.target.value)} className="glass-input px-4 py-3" />
-        </div>
+        <VideoUploader
+          videoUrl={videoUrl}
+          onChangeVideoUrl={setVideoUrl}
+          videoFile={videoFile}
+          onChangeVideoFile={setVideoFile}
+          initialMode={existingVideoUrl ? 'file' : 'youtube'}
+          existingVideoUrl={existingVideoUrl}
+          onRemoveExisting={() => { setExistingVideoUrl(null); setRemoveExistingVideo(true); }}
+        />
       </div>
 
       {/* ════ Rasmlar ════ */}
@@ -472,17 +513,24 @@ export default function EditProperty() {
             <p className="text-xs text-[var(--text-3)]">Hozircha rasm yo&apos;q</p>
           ) : (
             <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-3">
-              {existing.map(img => (
-                <div key={img.id} className="relative aspect-square rounded-xl overflow-hidden border-2 border-[var(--border)]">
+              {existing.map((img, i) => (
+                <div key={img.id} className="group relative aspect-square rounded-xl overflow-hidden border-2 border-[var(--border)]">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={img.image} alt="" className="w-full h-full object-cover" />
+                  {/* Ochib ko'rish (zoom) qatlami */}
+                  <button type="button"
+                    onClick={() => { setGalleryIndex(i); setGalleryOpen(true); }}
+                    title="Kattalashtirib ko'rish"
+                    className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/30 transition-all">
+                    <ZoomIn size={22} className="text-white opacity-0 group-hover:opacity-100 transition-opacity" />
+                  </button>
                   {img.is_primary && (
                     <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-blue-600 text-white text-[9px] font-bold">ASOSIY</div>
                   )}
                   <button type="button"
                     onClick={() => setExisting(prev => prev.filter(x => x.id !== img.id))}
                     title="Rasmni o'chirish"
-                    className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-rose-600 transition-all">
+                    className="absolute top-1.5 right-1.5 z-10 w-6 h-6 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-rose-600 transition-all">
                     <X size={12} />
                   </button>
                 </div>
@@ -507,12 +555,20 @@ export default function EditProperty() {
           {newPreviews.length > 0 && (
             <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-3">
               {newPreviews.map((src, i) => (
-                <div key={i} className="relative aspect-square rounded-xl overflow-hidden border-2 border-blue-400">
+                <div key={src} className="group relative aspect-square rounded-xl overflow-hidden border-2 border-blue-400">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={src} alt="" className="w-full h-full object-cover" />
+                  {/* Ochib ko'rish (zoom) qatlami */}
+                  <button type="button"
+                    onClick={() => { setGalleryIndex(existing.length + i); setGalleryOpen(true); }}
+                    title="Kattalashtirib ko'rish"
+                    className="absolute inset-0 flex items-center justify-center bg-black/0 group-hover:bg-black/30 transition-all">
+                    <ZoomIn size={22} className="text-white opacity-0 group-hover:opacity-100 transition-opacity" />
+                  </button>
                   <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-emerald-600 text-white text-[9px] font-bold">YANGI</div>
                   <button type="button" onClick={() => removeNewFile(i)}
-                    className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-rose-600 transition-all">
+                    title="Rasmni o'chirish"
+                    className="absolute top-1.5 right-1.5 z-10 w-6 h-6 rounded-full bg-black/60 text-white flex items-center justify-center hover:bg-rose-600 transition-all">
                     <X size={12} />
                   </button>
                 </div>
@@ -535,6 +591,17 @@ export default function EditProperty() {
             : <><Save size={17} /> O&apos;zgarishlarni saqlash</>}
         </button>
       </div>
+
+      {/* Rasm galereyasi (lightbox) */}
+      <ImageGallery
+        images={galleryImages}
+        index={galleryIndex}
+        open={galleryOpen}
+        onClose={() => setGalleryOpen(false)}
+        onIndexChange={setGalleryIndex}
+        onDelete={removeImageFromGallery}
+        title={title || 'Rasm galereyasi'}
+      />
     </div>
   );
 }

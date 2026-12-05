@@ -9,6 +9,32 @@ from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+
+def _load_env_file(path: Path) -> None:
+    """Mahalliy `.env` faylini o'qiydi (mavjud muhit o'zgaruvchilarini
+    ustidan yozmaydi). `python-dotenv`/`python-decouple`ga bog'liqlik
+    qo'shmaslik uchun stdlib bilan amalga oshirilgan.
+    """
+    if not path.exists():
+        return
+    try:
+        for raw in path.read_text(encoding='utf-8').splitlines():
+            line = raw.strip()
+            if not line or line.startswith('#') or '=' not in line:
+                continue
+            key, _, value = line.partition('=')
+            key = key.strip()
+            if key.startswith('export '):
+                key = key[len('export '):].strip()
+            value = value.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = value
+    except OSError:
+        pass
+
+
+_load_env_file(BASE_DIR / '.env')
+
 IS_VERCEL = os.environ.get('VERCEL') == '1' or bool(os.environ.get('VERCEL_URL'))
 DEBUG = os.environ.get(
     'DEBUG', 'False' if IS_VERCEL else 'True'
@@ -121,6 +147,7 @@ INSTALLED_APPS = [
     'apps.complaints',
     'apps.calculator',
     'apps.dashboard',
+    'apps.ai',
 ]
 
 MIDDLEWARE = [
@@ -231,8 +258,12 @@ REST_FRAMEWORK = {
     ),
     # Throttling ham XFF'ni faqat shu sondagi proksilar orqasida hisobga oladi.
     'NUM_PROXIES': NUM_PROXIES,
+    # Default — autentifikatsiya talab qilinadi (defense-in-depth). Ochiq
+    # (public) endpoint'larga `permission_classes = [AllowAny]` alohida
+    # belgilanadi. Aks holda yangi qo'shilgan endpoint e'tibordan chetda qolib,
+    # avtomatik himoyasiz bo'lib qolishi mumkin edi.
     'DEFAULT_PERMISSION_CLASSES': (
-        'rest_framework.permissions.AllowAny',
+        'rest_framework.permissions.IsAuthenticated',
     ),
     'DEFAULT_FILTER_BACKENDS': (
         'django_filters.rest_framework.DjangoFilterBackend',
@@ -253,13 +284,18 @@ REST_FRAMEWORK = {
         'login': '10/min',
         'register': '10/hour',
         'password_change': '10/hour',
+        'ai_chat': '60/hour',
+        # To'lov/limit paketi yaratish (subscribe, pay-listing, buy-plan).
+        'payment_create': '20/hour',
     },
 }
 
 # JWT Settings
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(hours=2),
-    'REFRESH_TOKEN_LIFETIME': timedelta(days=14),
+    # S-JWT-1: access token qisqartirildi (o'g'irlangan tokendan foydalanish
+    # oynasini kamaytirish uchun), refresh 7 kunga tushirildi.
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=30),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=7),
     'ROTATE_REFRESH_TOKENS': True,
     # Yangilangan (rotate qilingan) refresh token eski nusxasini bekor qiladi
     'BLACKLIST_AFTER_ROTATION': True,
@@ -275,7 +311,10 @@ SIMPLE_JWT = {
 
 # ── Kesh (caching) ─────────────────────────────────────────
 # Bosh sahifa statistikasi kabi kam o'zgaradigan ma'lumotlar uchun.
-# Production'da ko'p ishchi jarayon (worker) bo'lsa REDIS_URL berish tavsiya etiladi.
+# S-CACHE-1: production'da ko'p ishchi jarayon (worker) bo'lganda `LocMemCache`
+# har bir jarayonda alohida yashaydi — brute-force hisoblagichi va IP-bloklash
+# ishonchsiz bo'lib qoladi. Shu sababli `DEBUG=False` bo'lganda `REDIS_URL`
+# majburiy qilinadi.
 _redis_url = os.environ.get('REDIS_URL')
 if _redis_url:
     CACHES = {
@@ -284,6 +323,11 @@ if _redis_url:
             'LOCATION': _redis_url,
         }
     }
+elif not DEBUG:
+    raise ImproperlyConfigured(
+        "REDIS_URL muhit o'zgaruvchisi DEBUG=False bo'lganda majburiy "
+        "(brute-force hisoblagichi va IP-bloklash ishonchli ishlashi uchun)."
+    )
 else:
     CACHES = {
         'default': {
@@ -305,6 +349,33 @@ CORS_ALLOW_HEADERS = [
     'accept', 'accept-encoding', 'authorization', 'content-type',
     'dnt', 'origin', 'user-agent', 'x-csrftoken', 'x-requested-with',
 ]
+
+# ── AI yordamchi (OpenAI-mos Chat Completions API) ──────────────
+# Kalit `.env` yoki hosting muhit o'zgaruvchilari orqali beriladi.
+# `AI_API_KEY` bo'sh bo'lsa AI o'chirilgan hisoblanadi va frontend o'zining
+# tayyor (fallback) javoblariga qaytadi.
+AI_API_KEY = os.environ.get('AI_API_KEY', '').strip()
+# Provider bazaviy manzili (misol: DeepSeek https://api.deepseek.com/v1).
+AI_API_BASE = os.environ.get(
+    'AI_API_BASE', 'https://api.openai.com/v1'
+).strip().rstrip('/')
+AI_MODEL = os.environ.get('AI_MODEL', 'gpt-4o-mini').strip()
+try:
+    AI_TIMEOUT = float(os.environ.get('AI_TIMEOUT', '30'))
+except (TypeError, ValueError):
+    AI_TIMEOUT = 30.0
+try:
+    AI_MAX_TOKENS = int(os.environ.get('AI_MAX_TOKENS', '800'))
+except (TypeError, ValueError):
+    AI_MAX_TOKENS = 800
+try:
+    AI_TEMPERATURE = float(os.environ.get('AI_TEMPERATURE', '0.6'))
+except (TypeError, ValueError):
+    AI_TEMPERATURE = 0.6
+# Suhbat tarixidan AI'ga yuboriladigan maksimal xabarlar soni (token nazorati).
+AI_MAX_HISTORY = 12
+# Kalit mavjudligiga qarab AI yoqilgan/o'chirilganini aniqlaymiz.
+AI_ENABLED = bool(AI_API_KEY)
 
 # Internationalization
 LANGUAGE_CODE = 'uz'

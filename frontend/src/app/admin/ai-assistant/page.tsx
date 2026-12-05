@@ -2,6 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { useStore } from '@/store/useStore';
+import { askAI } from '@/lib/ai';
 import {
   Bot, Send, RotateCcw, Sparkles, User, Loader2, Copy, Check,
   TrendingUp, Users, Building2, AlertTriangle, Brain,
@@ -82,10 +83,18 @@ export default function AdminAIPage() {
     const msg = (text ?? input).trim();
     if (!msg) return;
     setInput('');
-    setMessages(p => [...p, { id: uid(), role: 'user', content: msg, time: now() }]);
+    const userMsg: Message = { id: uid(), role: 'user', content: msg, time: now() };
+    const history = [...messages, userMsg];
+    setMessages(history);
     setTyping(true);
-    await new Promise(r => setTimeout(r, 500 + Math.random() * 700));
-    setMessages(p => [...p, { id: uid(), role: 'assistant', content: getAdminResponse(msg), time: now() }]);
+
+    // Avval backend AI'dan javob so'raymiz; bo'lmasa tayyor javobga qaytamiz.
+    const aiReply = await askAI(
+      history.map(m => ({ role: m.role, content: m.content })),
+      'admin',
+    );
+    const reply = aiReply ?? getAdminResponse(msg);
+    setMessages(p => [...p, { id: uid(), role: 'assistant', content: reply, time: now() }]);
     setTyping(false);
   };
 

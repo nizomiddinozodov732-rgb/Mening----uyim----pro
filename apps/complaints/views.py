@@ -20,7 +20,11 @@ class ComplaintViewSet(viewsets.ModelViewSet):
         return Complaint.objects.filter(complainant=user)
 
     def perform_create(self, serializer):
-        complaint = serializer.save(complainant=self.request.user)
+        # Holat va admin javobi faqat adminlar tomonidan (dashboard orqali)
+        # belgilanadi — foydalanuvchi ularni to'g'ridan-to'g'ri kirita olmaydi.
+        complaint = serializer.save(
+            complainant=self.request.user, status='pending', admin_response='',
+        )
         if not complaint.accused:
             if complaint.property and complaint.property.owner:
                 complaint.accused = complaint.property.owner
@@ -33,10 +37,16 @@ class ComplaintViewSet(viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         user = self.request.user
-        # Holat va admin javobini faqat adminlar o'zgartiradi; oddiy foydalanuvchi
-        # faqat o'z shikoyati mazmunini tahrirlay oladi.
+        # Holat, admin javobi, ayblanuvchi va muallif faqat adminlar tomonidan
+        # o'zgartiriladi; oddiy foydalanuvchi faqat o'z shikoyati mazmunini
+        # (mavzu/izoh) tahrirlay oladi.
         if not (user.is_admin or user.is_super_admin):
             instance = serializer.instance
-            serializer.save(status=instance.status, admin_response=instance.admin_response)
+            serializer.save(
+                status=instance.status,
+                admin_response=instance.admin_response,
+                accused=instance.accused,
+                complainant=instance.complainant,
+            )
         else:
             serializer.save()

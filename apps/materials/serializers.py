@@ -40,6 +40,9 @@ class MaterialSerializer(serializers.ModelSerializer):
     class Meta:
         model = Material
         fields = '__all__'
+        # Reyting faqat `rate` action orqali hisoblanadi — to'g'ridan-to'g'ri
+        # yozish (reytingni soxtalashtirish) taqiqlanadi.
+        read_only_fields = ['rating', 'rating_count']
 
 
 class MaterialStoreSerializer(serializers.ModelSerializer):
@@ -48,6 +51,9 @@ class MaterialStoreSerializer(serializers.ModelSerializer):
     class Meta:
         model = MaterialStore
         fields = '__all__'
+        # Egasi `perform_create` orqali belgilanadi; reyting esa faqat `rate`
+        # action orqali — ikkalasi ham foydalanuvchi kiritishidan himoyalangan.
+        read_only_fields = ['rating', 'owner']
 
     def get_materials_count(self, obj):
         # View'da annotatsiya qilingan bo'lsa undan foydalanamiz (N+1 yo'q).

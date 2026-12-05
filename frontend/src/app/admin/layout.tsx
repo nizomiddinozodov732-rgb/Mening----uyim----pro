@@ -4,11 +4,11 @@ import { useStore, api } from '@/store/useStore';
 import { useRouter, usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { 
-  LayoutDashboard, Users, Building2, CreditCard, AlertTriangle, 
+import {
+  LayoutDashboard, Users, Building2, CreditCard, AlertTriangle,
   Settings, Server, ArrowLeft, LogOut, Menu, X, Bell,
   Clock, Crown, Brain, Map, Briefcase, DollarSign, ShieldCheck,
-  Megaphone, FileText, HardHat, Lock, Globe, Wifi,
+  Megaphone, FileText, HardHat, Lock, Globe, Wifi, Key, Gauge,
 } from 'lucide-react';
 
 interface MenuGroup {
@@ -95,15 +95,15 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       label: 'Asosiy',
       items: [
         { name: 'Command Center', href: '/admin/command-center', icon: Crown, access: 'super' },
-        { name: 'Dashboard',      href: '/admin',               icon: LayoutDashboard, access: 'all' },
-        { name: 'AI Yordamchi',   href: '/admin/ai-assistant',  icon: Brain, access: 'all', badge: 'AI' },
+        { name: 'Dashboard', href: '/admin', icon: LayoutDashboard, access: 'all' },
+        { name: 'AI Yordamchi', href: '/admin/ai-assistant', icon: Brain, access: 'all', badge: 'AI' },
       ]
     },
     {
       label: 'Monitoring',
       items: [
-        { name: 'Online Foydalanuvchilar', href: '/admin/online-users', icon: Wifi,   access: 'all',   badge: '●' },
-        { name: 'Server Holati',           href: '/admin/system',        icon: Server, access: 'super' },
+        { name: 'Online Foydalanuvchilar', href: '/admin/online-users', icon: Wifi, access: 'all', badge: '●' },
+        { name: 'Server Holati', href: '/admin/system', icon: Server, access: 'super' },
       ]
     },
     {
@@ -122,6 +122,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         { name: 'Ko\'chmas Mulklar', href: '/admin/properties', icon: Building2, access: 'all' },
         { name: 'Loyihalar', href: '/admin/projects', icon: HardHat, access: 'all' },
         { name: 'To\'lovlar', href: '/admin/payments', icon: CreditCard, access: 'all' },
+        { name: 'Limitlar', href: '/admin/limits', icon: Gauge, access: 'super' },
         { name: 'Shikoyatlar', href: '/admin/complaints', icon: AlertTriangle, access: 'all', badge: '!' },
         { name: 'Verified Markazi', href: '/admin/verified', icon: ShieldCheck, access: 'super' },
       ]
@@ -135,7 +136,8 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         { name: 'Audit Log', href: '/admin/audit-log', icon: FileText, access: 'super' },
         { name: 'Xavfsizlik', href: '/admin/security', icon: Lock, access: 'super' },
         { name: 'Server Holati', href: '/admin/system', icon: Server, access: 'super' },
-        { name: 'Sozlamalar', href: '/admin/settings', icon: Settings, access: 'all' },
+        { name: 'AI Sozlamalari', href: '/admin/ai-settings', icon: Key, access: 'super' },
+        { name: 'Sozlamalar', href: '/admin/settings', icon: Settings, access: 'super' },
       ]
     },
   ];
@@ -155,11 +157,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               <span className="text-xl font-extrabold bg-gradient-to-r from-blue-600 to-sky-500 bg-clip-text text-transparent tracking-wider">
                 MENING UYIM
               </span>
-              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md uppercase tracking-widest w-fit ${
-                isSuperAdmin 
+              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-md uppercase tracking-widest w-fit ${isSuperAdmin
                   ? 'bg-rose-50 dark:bg-rose-500/10 text-rose-500'
                   : 'bg-blue-50 dark:bg-blue-500/10 text-blue-600'
-              }`}>
+                }`}>
                 {isSuperAdmin ? 'Super Admin' : 'Admin'}
               </span>
             </div>
@@ -172,7 +173,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         {/* Navigation */}
         <nav className="flex-1 overflow-y-auto py-4 px-3 flex flex-col gap-4 hide-scrollbar">
           {menuGroups.map((group) => {
-            const visibleItems = group.items.filter(item => 
+            const visibleItems = group.items.filter(item =>
               item.access === 'all' || (item.access === 'super' && isSuperAdmin)
             );
             if (visibleItems.length === 0) return null;
@@ -184,27 +185,25 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 </span>
                 {visibleItems.map((item) => {
                   const Icon = item.icon;
-                  const isActive = pathname === item.href || 
+                  const isActive = pathname === item.href ||
                     (item.href !== '/admin' && pathname.startsWith(item.href));
                   return (
                     <Link
                       key={item.href}
                       href={item.href}
                       onClick={() => setMobileOpen(false)}
-                      className={`flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-all duration-200 ${
-                        isActive 
-                          ? 'bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400 font-bold' 
+                      className={`flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium transition-all duration-200 ${isActive
+                          ? 'bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400 font-bold'
                           : 'text-slate-500 dark:text-slate-400 hover:bg-slate-50 hover:text-slate-800 dark:hover:bg-white/5 dark:hover:text-slate-200'
-                      }`}
+                        }`}
                     >
                       <Icon size={18} strokeWidth={isActive ? 2.5 : 2} />
                       <span className="truncate">{item.name}</span>
                       {item.badge && (
-                        <span className={`ml-auto min-w-[20px] h-5 rounded-full text-white text-[9px] flex items-center justify-center font-bold px-1 ${
-                          item.badge === 'AI' ? 'bg-violet-500' :
-                          item.badge === '●'  ? 'bg-emerald-500 text-[8px]' :
-                          'bg-rose-500'
-                        }`}>
+                        <span className={`ml-auto min-w-[20px] h-5 rounded-full text-white text-[9px] flex items-center justify-center font-bold px-1 ${item.badge === 'AI' ? 'bg-violet-500' :
+                            item.badge === '●' ? 'bg-emerald-500 text-[8px]' :
+                              'bg-rose-500'
+                          }`}>
                           {item.badge}
                         </span>
                       )}
@@ -221,7 +220,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           <Link href="/" className="flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-white/5 transition-all">
             <ArrowLeft size={18} /> Saytga qaytish
           </Link>
-          <button 
+          <button
             onClick={() => { logout(); router.push('/'); }}
             className="flex items-center gap-3 px-3 py-2 rounded-xl text-sm font-medium text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-all w-full text-left"
           >

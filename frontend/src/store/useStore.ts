@@ -46,9 +46,14 @@ export interface User {
   first_name: string;
   last_name: string;
   phone: string;
+  telegram?: string;
+  whatsapp?: string;
+  instagram?: string;
   profession: string;
   profession_display: string;
   avatar: string | null;
+  initials?: string;
+  avatar_color?: string;
   bio: string;
   rating: number;
   rating_count: number;
@@ -69,12 +74,15 @@ export interface WishlistItem {
   addedAt: string;
 }
 
+export type Lang = 'uz' | 'en' | 'ru';
+
 interface AppState {
   user: User | null;
   accessToken: string | null;
   wishlist: WishlistItem[];
   isLoggedIn: boolean;
   theme: 'dark' | 'light';
+  lang: Lang;
 
   setUser: (user: User | null) => void;
   setToken: (token: string | null) => void;
@@ -86,6 +94,7 @@ interface AppState {
   logout: () => void;
   toggleTheme: () => void;
   setTheme: (theme: 'dark' | 'light') => void;
+  setLang: (lang: Lang) => void;
 }
 
 export const useStore = create<AppState>()(
@@ -96,9 +105,14 @@ export const useStore = create<AppState>()(
       wishlist: [],
       isLoggedIn: false,
       theme: 'light',
+      lang: 'uz',
 
       setTheme: (theme) => {
         set({ theme });
+      },
+
+      setLang: (lang) => {
+        set({ lang });
       },
 
       setUser: (user) => set({ user, isLoggedIn: !!user }),
@@ -155,10 +169,11 @@ export const useStore = create<AppState>()(
     {
       name: 'houseshop-storage',
       storage: createJSONStorage(() => localStorage),
-      // Faqat wishlist va theme ni saqlash — user va token ni yo'q
+      // Faqat wishlist, theme va lang ni saqlash — user va token ni yo'q
       partialize: (state) => ({
         wishlist: state.wishlist,
         theme: state.theme,
+        lang: state.lang,
       }),
       // Rehydration bo'lganda API token ni ham tiklash
       onRehydrateStorage: () => (state) => {

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import WishlistButton from '@/components/WishlistButton';
 import RatingStars from '@/components/RatingStars';
+import { useTranslation } from '@/lib/i18n';
 
 const MapComponent = lazy(() => import('@/components/MapComponent'));
 
@@ -151,6 +152,7 @@ function CountUp({ to, duration = 1100 }: { to: number; duration?: number }) {
 
 export default function HomePage() {
   const { user } = useStore();
+  const { lang, t } = useTranslation();
   const isAdmin = Boolean(user?.is_admin || user?.is_super_admin);
 
   const [properties,   setProperties]  = useState<Property[]>([]);
@@ -240,11 +242,45 @@ export default function HomePage() {
 
   const displayNews = news.length > 0 ? news : PLACEHOLDER_NEWS;
 
+  const categories = [
+    { label: t.home.houses,          icon: Home,        href: '/properties?type=house',     tag: 'blue',    desc: t.home.catHouseDesc },
+    { label: t.home.apartments,      icon: Building2,   href: '/properties?type=apartment', tag: 'violet',  desc: t.home.catAptDesc },
+    { label: t.home.lands,           icon: MapPin,      href: '/properties?type=land',      tag: 'emerald', desc: t.home.catLandDesc },
+    { label: t.home.rentals,         icon: TrendingUp,  href: '/properties?type=rental',    tag: 'amber',   desc: t.home.catRentDesc },
+    { label: t.nav.materials,        icon: Store,       href: '/materials',                 tag: 'cyan',    desc: t.home.catMatDesc },
+    { label: t.nav.workers,          icon: Hammer,      href: '/workers',                   tag: 'rose',    desc: t.home.catWorkDesc },
+    { label: t.nav.architects,       icon: Compass,     href: '/architects',                tag: 'blue',    desc: t.home.catArchDesc },
+    { label: t.nav.calculator,       icon: Calculator,  href: '/calculator',                tag: 'violet',  desc: t.home.catCalcDesc },
+  ];
+
+  const whyItems = [
+    { icon: ShieldCheck, tag: 'blue',    title: t.home.why1Title, desc: t.home.why1Desc },
+    { icon: Zap,         tag: 'amber',   title: t.home.why2Title, desc: t.home.why2Desc },
+    { icon: Star,        tag: 'violet',  title: t.home.why3Title, desc: t.home.why3Desc },
+    { icon: MapPin,      tag: 'emerald', title: t.home.why4Title, desc: t.home.why4Desc },
+    { icon: Calculator,  tag: 'cyan',    title: t.home.why5Title, desc: t.home.why5Desc },
+    { icon: Users,       tag: 'rose',    title: t.home.why6Title, desc: t.home.why6Desc },
+  ];
+
+  const trustItems = [
+    { icon: CheckCircle2, text: t.home.trustFree },
+    { icon: ShieldCheck,  text: t.home.trustVerified },
+    { icon: Star,         text: t.home.trustReliable },
+  ];
+
+  const propertyTypes = [
+    { value: '',          label: t.home.allTypes },
+    { value: 'house',     label: t.home.houses },
+    { value: 'apartment', label: t.home.apartments },
+    { value: 'land',      label: t.home.lands },
+    { value: 'rental',    label: t.home.rentals },
+  ];
+
   const statItems = [
-    { icon: Building2, label: "Faol e'lonlar",     value: statsData.active_properties, color: 'blue'   },
-    { icon: Users,     label: 'Foydalanuvchilar',  value: statsData.total_users,       color: 'violet' },
-    { icon: Store,     label: "Do'konlar",          value: statsData.total_stores,      color: 'cyan'   },
-    { icon: Hammer,    label: 'Ustalar',            value: statsData.total_workers,     color: 'amber'  },
+    { icon: Building2, label: t.home.statAds,     value: statsData.active_properties, color: 'blue'   },
+    { icon: Users,     label: t.home.statUsers,   value: statsData.total_users,       color: 'violet' },
+    { icon: Store,     label: t.nav.materials,    value: statsData.total_stores,      color: 'cyan'   },
+    { icon: Hammer,    label: t.nav.workers,      value: statsData.total_workers,     color: 'amber'  },
   ];
 
   return (
@@ -291,16 +327,16 @@ export default function HomePage() {
               {/* Eyebrow */}
               <div className="inline-flex w-fit items-center gap-2 px-4 py-2 rounded-full bg-white/10 border border-white/20 text-white text-xs font-semibold backdrop-blur-sm">
                 <Zap size={13} className="text-yellow-300" />
-                {siteSettings.hero_badge || "O'zbekistoning №1 ko'chmas mulk platformasi"}
+                {lang === 'uz' ? (siteSettings.hero_badge || t.home.heroBadge) : t.home.heroBadge}
               </div>
 
               {/* Heading */}
               <h1 className="text-4xl sm:text-5xl lg:text-6xl font-black leading-[1.08] tracking-tight whitespace-pre-line bg-gradient-to-br from-white via-white to-blue-100 bg-clip-text text-transparent">
-                {siteSettings.hero_title || 'Orzuingizdagi uyni bugun toping'}
+                {lang === 'uz' ? (siteSettings.hero_title || `${t.home.heroTitle1} ${t.home.heroTitle2}`) : `${t.home.heroTitle1} ${t.home.heroTitle2}`}
               </h1>
 
               <p className="text-blue-100/90 text-base sm:text-lg leading-relaxed max-w-xl">
-                {siteSettings.hero_subtitle || "Ko'chmas mulk, qurilish materiallari, ustalar va arxitektorlar — hammasi bir joyda."}
+                {lang === 'uz' ? (siteSettings.hero_subtitle || t.home.heroSubtitle) : t.home.heroSubtitle}
               </p>
 
               {/* Search form */}
@@ -312,7 +348,7 @@ export default function HomePage() {
                       type="text"
                       value={search}
                       onChange={(e) => setSearch(e.target.value)}
-                      placeholder="Shahar, tuman, manzil..."
+                      placeholder={t.home.searchPlaceholder}
                       className="w-full pl-11 pr-4 py-3.5 rounded-xl bg-slate-50 text-slate-800 placeholder-slate-400 text-sm font-medium border border-transparent focus:bg-white focus:border-blue-400 focus:outline-none transition-all"
                     />
                   </div>
@@ -323,8 +359,8 @@ export default function HomePage() {
                       onChange={(e) => setSearchType(e.target.value)}
                       className="w-full appearance-none pl-10 pr-9 py-3.5 rounded-xl bg-slate-50 text-slate-800 text-sm font-semibold border border-transparent focus:bg-white focus:border-blue-400 focus:outline-none transition-all cursor-pointer"
                     >
-                      {PROPERTY_TYPES.map((t) => (
-                        <option key={t.value} value={t.value}>{t.label}</option>
+                      {propertyTypes.map((pt) => (
+                        <option key={pt.value} value={pt.value}>{pt.label}</option>
                       ))}
                     </select>
                     <svg className="absolute right-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8">
@@ -336,14 +372,14 @@ export default function HomePage() {
                     className="flex items-center justify-center gap-2 px-7 py-3.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-extrabold text-sm shadow-lg shadow-blue-600/30 transition-all hover:-translate-y-0.5 active:scale-95 whitespace-nowrap"
                   >
                     <Search size={16} className="sm:hidden" />
-                    Qidirish
+                    {t.home.searchBtn}
                   </button>
                 </div>
               </form>
 
               {/* Quick city links */}
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-white/60 text-xs font-semibold">Mashhur:</span>
+                <span className="text-white/60 text-xs font-semibold">Top:</span>
                 {CITIES.map((c) => (
                   <Link key={c} href={`/properties?search=${c}`}
                     className="px-3.5 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-semibold transition-all hover:-translate-y-0.5">
@@ -354,7 +390,7 @@ export default function HomePage() {
 
               {/* Trust badges */}
               <div className="flex flex-wrap gap-x-5 gap-y-2 pt-1">
-                {TRUST.map(({ icon: Icon, text }) => (
+                {trustItems.map(({ icon: Icon, text }) => (
                   <div key={text} className="flex items-center gap-2 text-white/80 text-xs font-semibold">
                     <Icon size={14} className="text-green-300" />
                     {text}
@@ -426,13 +462,13 @@ export default function HomePage() {
       <section className="flex flex-col gap-6">
         <Reveal>
           <div className="flex flex-col gap-3">
-            <span className="eyebrow w-fit"><Sparkles size={12} /> Bo&apos;limlar</span>
-            <h2 className="section-title">Kategoriyalar</h2>
-            <p className="section-sub">Kerakli bo&apos;limni tanlang va qidiruvni boshlang</p>
+            <span className="eyebrow w-fit"><Sparkles size={12} /> {t.home.categoriesTitle}</span>
+            <h2 className="section-title">{t.footer.categories}</h2>
+            <p className="section-sub">{t.home.categoriesSubtitle}</p>
           </div>
         </Reveal>
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-          {CATEGORIES.map(({ label, icon: Icon, href, tag, desc }, i) => (
+          {categories.map(({ label, icon: Icon, href, tag, desc }, i) => (
             <Reveal key={label} delay={(i % 4) * 70}>
               <Link href={href}
                 className="card card-lift rounded-2xl p-5 flex flex-col gap-3 h-full group cursor-pointer relative overflow-hidden">
@@ -456,12 +492,12 @@ export default function HomePage() {
           <div className="flex justify-between items-end gap-4 flex-wrap">
             <div className="flex flex-col gap-3">
               <span className="eyebrow w-fit"><TrendingUp size={12} /> Trend</span>
-              <h2 className="section-title">Top E&apos;lonlar</h2>
-              <p className="section-sub">Eng yuqori reytingli ko&apos;chmas mulklar</p>
+              <h2 className="section-title">{t.home.featuredTitle}</h2>
+              <p className="section-sub">{t.home.featuredSubtitle}</p>
             </div>
             <Link href="/properties"
               className="group flex items-center gap-1.5 text-sm font-bold text-[var(--primary)] hover:gap-2.5 transition-all">
-              Barchasi <ArrowRight size={15} className="group-hover:translate-x-0.5 transition-transform" />
+              {t.home.viewAll} <ArrowRight size={15} className="group-hover:translate-x-0.5 transition-transform" />
             </Link>
           </div>
         </Reveal>
@@ -536,9 +572,9 @@ export default function HomePage() {
       <section className="flex flex-col gap-6">
         <Reveal>
           <div className="flex flex-col gap-3">
-            <span className="eyebrow w-fit"><MapPin size={12} /> Geografiya</span>
-            <h2 className="section-title">Xaritada qidiring</h2>
-            <p className="section-sub">Shahar yoki tumanni kiriting va e&apos;lonlarni xaritadan toping</p>
+            <span className="eyebrow w-fit"><MapPin size={12} /> {t.home.mapTitle}</span>
+            <h2 className="section-title">{t.home.mapTitle}</h2>
+            <p className="section-sub">{t.home.mapSubtitle}</p>
           </div>
         </Reveal>
         <div className="h-[500px] relative rounded-3xl overflow-hidden shadow-xl border border-[var(--border)]">
@@ -553,12 +589,12 @@ export default function HomePage() {
         <Reveal>
           <div className="flex justify-between items-end gap-4 flex-wrap">
             <div className="flex flex-col gap-3">
-              <span className="eyebrow w-fit"><Newspaper size={12} /> Yangiliklar</span>
-              <h2 className="section-title">So&apos;nggi yangiliklar</h2>
-              <p className="section-sub">Ko&apos;chmas mulk bozoridagi so&apos;nggi voqealar</p>
+              <span className="eyebrow w-fit"><Newspaper size={12} /> {t.home.newsTitle}</span>
+              <h2 className="section-title">{t.home.newsTitle}</h2>
+              <p className="section-sub">{t.home.newsSubtitle}</p>
             </div>
             <Link href="/news" className="group flex items-center gap-1 text-sm font-bold text-[var(--primary)] hover:gap-2 transition-all">
-              Barchasini ko&apos;rish <ArrowRight size={15} className="group-hover:translate-x-0.5 transition-transform" />
+              {t.home.viewAll} <ArrowRight size={15} className="group-hover:translate-x-0.5 transition-transform" />
             </Link>
           </div>
         </Reveal>
@@ -604,13 +640,13 @@ export default function HomePage() {
       <section className="flex flex-col gap-8">
         <Reveal>
           <div className="text-center flex flex-col items-center gap-3">
-            <span className="eyebrow"><ShieldCheck size={12} /> Ishonch</span>
-            <h2 className="section-title">Nega Mening Uyim?</h2>
-            <p className="section-sub max-w-xl">Minglab foydalanuvchilar bizga ishonishining sabablari</p>
+            <span className="eyebrow"><ShieldCheck size={12} /> Mening Uyim</span>
+            <h2 className="section-title">{t.home.whyTitle}</h2>
+            <p className="section-sub max-w-xl">{t.home.whySubtitle}</p>
           </div>
         </Reveal>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-          {WHY.map(({ icon: Icon, tag, title, desc }, i) => (
+          {whyItems.map(({ icon: Icon, tag, title, desc }, i) => (
             <Reveal key={title} delay={(i % 3) * 80}>
               <div className="card card-lift rounded-2xl p-6 flex gap-4 items-start h-full group">
                 <div className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 tag-${tag} group-hover:scale-110 transition-transform duration-300`}>
@@ -633,22 +669,21 @@ export default function HomePage() {
           <div aria-hidden className="hero-orb animate-orb w-72 h-72 bg-indigo-400/30 -bottom-20 -right-10" style={{ animationDelay: '-6s' }} />
           <div className="absolute inset-0 opacity-[0.05]" style={{ backgroundImage: "url(\"data:image/svg+xml,%3Csvg width='20' height='20' viewBox='0 0 20 20' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='%23fff' fill-opacity='1'%3E%3Ccircle cx='3' cy='3' r='1.5'/%3E%3C/g%3E%3C/svg%3E\")" }} />
           <div className="relative z-10 flex flex-col items-center gap-5 max-w-xl">
-            <span className="badge bg-white/10 text-white border border-white/20 text-xs px-4 py-1.5">Bepul boshlang</span>
+            <span className="badge bg-white/10 text-white border border-white/20 text-xs px-4 py-1.5">{t.footer.freeRegister}</span>
             <h2 className="text-3xl md:text-4xl font-black leading-tight">
-              E&apos;lon joylashtiring,<br />mijoz toping!
+              {t.footer.ctaTitle}
             </h2>
             <p className="text-blue-100 text-sm md:text-base leading-relaxed">
-              Uyingizni, materiallaringizni yoki xizmatlaringizni 8 500+ potentsial
-              mijozga ko&apos;rsating. Ro&apos;yxatdan o&apos;tish bepul!
+              {t.home.calcCtaDesc}
             </p>
             <div className="flex gap-3 flex-wrap justify-center">
               <Link href="/register"
                 className="px-8 py-3.5 rounded-2xl bg-white text-blue-700 font-extrabold text-sm hover:bg-yellow-300 hover:text-slate-900 transition-all shadow-xl active:scale-95 hover:-translate-y-0.5">
-                Ro&apos;yxatdan o&apos;tish
+                {t.footer.registerBtn}
               </Link>
               <Link href="/properties"
                 className="px-8 py-3.5 rounded-2xl bg-white/10 border border-white/25 text-white font-bold text-sm hover:bg-white/20 transition-all hover:-translate-y-0.5">
-                E&apos;lonlarni ko&apos;rish <ArrowRight size={15} className="inline ml-1" />
+                {t.footer.viewAdsBtn} <ArrowRight size={15} className="inline ml-1" />
               </Link>
             </div>
           </div>

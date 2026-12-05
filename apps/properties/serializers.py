@@ -6,6 +6,10 @@ from apps.accounts.serializers import UserSerializer
 MAX_IMAGE_SIZE = 5 * 1024 * 1024  # 5MB
 ALLOWED_IMAGE_CONTENT_TYPES = {'image/jpeg', 'image/png', 'image/webp', 'image/gif'}
 
+# Mahalliy videolar uchun hajm va tur cheklovi (MP4 fayl).
+MAX_VIDEO_SIZE = 50 * 1024 * 1024  # 50MB
+ALLOWED_VIDEO_CONTENT_TYPES = {'video/mp4', 'video/x-m4v', 'application/mp4'}
+
 
 def validate_uploaded_images(images):
     for img in images:
@@ -17,6 +21,22 @@ def validate_uploaded_images(images):
         if content_type and content_type not in ALLOWED_IMAGE_CONTENT_TYPES:
             raise serializers.ValidationError("Faqat JPEG, PNG, WEBP yoki GIF rasm yuklash mumkin.")
     return images
+
+
+def validate_uploaded_video(video):
+    """MP4 video faylni hajm va tur bo'yicha tekshiradi."""
+    if video is None:
+        return video
+    if video.size > MAX_VIDEO_SIZE:
+        raise serializers.ValidationError(
+            f"Video hajmi {MAX_VIDEO_SIZE // (1024 * 1024)}MB dan oshmasligi kerak."
+        )
+    content_type = (getattr(video, 'content_type', '') or '').lower()
+    name = (getattr(video, 'name', '') or '').lower()
+    is_mp4 = content_type in ALLOWED_VIDEO_CONTENT_TYPES or name.endswith('.mp4')
+    if not is_mp4:
+        raise serializers.ValidationError("Faqat MP4 formatdagi video yuklash mumkin.")
+    return video
 
 
 class PropertyRatingSerializer(serializers.ModelSerializer):
@@ -131,12 +151,15 @@ class PropertyCreateSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'title', 'property_type', 'price', 'location', 'latitude',
             'longitude', 'bedrooms', 'bathrooms', 'area', 'description',
-            'features', 'video_url', 'status', 'images'
+            'features', 'video_url', 'video_file', 'status', 'images'
         ]
         read_only_fields = ['id']
 
     def validate_images(self, value):
         return validate_uploaded_images(value)
+
+    def validate_video_file(self, value):
+        return validate_uploaded_video(value)
 
     def create(self, validated_data):
         images_data = validated_data.pop('images', [])
@@ -155,18 +178,24 @@ class PropertyUpdateSerializer(serializers.ModelSerializer):
         child=serializers.ImageField(), write_only=True, required=False
     )
     keep_image_ids = serializers.JSONField(write_only=True, required=False)
+    # Saqlangan video faylni butunlay o'chirish uchun bayroq
+    remove_video_file = serializers.BooleanField(write_only=True, required=False)
 
     class Meta:
         model = Property
         fields = [
             'id', 'title', 'property_type', 'price', 'location', 'latitude',
             'longitude', 'bedrooms', 'bathrooms', 'area', 'description',
-            'features', 'video_url', 'status', 'images', 'keep_image_ids'
+            'features', 'video_url', 'video_file', 'status', 'images',
+            'keep_image_ids', 'remove_video_file'
         ]
         read_only_fields = ['id']
 
     def validate_images(self, value):
         return validate_uploaded_images(value)
+
+    def validate_video_file(self, value):
+        return validate_uploaded_video(value)
 
     def validate_keep_image_ids(self, value):
         if not isinstance(value, list):
@@ -179,9 +208,12 @@ class PropertyUpdateSerializer(serializers.ModelSerializer):
     def update(self, instance, validated_data):
         new_images = validated_data.pop('images', [])
         keep_ids = validated_data.pop('keep_image_ids', None)
+        remove_video_file = validated_data.pop('remove_video_file', False)
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
+        if remove_video_file and not validated_data.get('video_file'):
+            instance.video_file = None
         instance.save()
 
         existing = PropertyImage.objects.filter(property=instance)

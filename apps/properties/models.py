@@ -28,6 +28,9 @@ class Property(models.Model):
     description = models.TextField()
     features = models.JSONField(default=list, blank=True)
     video_url = models.URLField(blank=True)
+    # Mahalliy kompyuterdan yuklangan MP4 video fayl (ixtiyoriy).
+    # `video_url` — YouTube/guruh havolasi, `video_file` — yuklangan fayl.
+    video_file = models.FileField(upload_to='properties/videos/', blank=True, null=True)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active')
     views_count = models.IntegerField(default=0)
     rating = models.FloatField(default=0.0, db_index=True)

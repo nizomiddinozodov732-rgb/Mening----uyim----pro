@@ -2,14 +2,22 @@ from django.urls import path
 from .views import (
     DashboardStatsView, ServerStatusView, TopUsersView,
     AdminUsersListView, AdminPropertiesView, AdminComplaintsView,
-    AdminPaymentsView, HomeStatsView,
+    HomeStatsView,
+    # To'lovlar va limit tizimi boshqaruvi (super admin).
+    AdminPaymentsView, AdminPaymentSettingsView, AdminPaymentActionView,
+    AdminPaymentReportView, AdminPaymentMethodListView,
+    AdminPaymentMethodDetailView, AdminLimitPlanView, AdminQuotaLogView,
+    AdminUserLimitView, AdminUserLimitDetailView, AdminQuotaOverviewView,
+    AdminLimitRuleView, AdminQuotaReportView,
 )
 from .views_extra import (
     CommandCenterView, AIMonitoringView, RegionStatsView,
-    BusinessAnalyticsView, RevenueCenterView, VerifiedCenterView,
+    BusinessAnalyticsView, VerifiedCenterView,
     MarketingCenterView, MassNotificationView, AuditLogView,
     ConstructionProjectsView, SecurityCenterView, BlockIPView,
     AdminPasswordChangeView, SiteSettingView, NewsView, OnlineUsersView,
+    PriceHistoryView, AIApiConfigView, AICreditCheckView, CalculatorTextsView,
+    AITestView, RevenueCenterView,
 )
 
 urlpatterns = [
@@ -20,7 +28,27 @@ urlpatterns = [
     path('users/', AdminUsersListView.as_view(), name='admin_users'),
     path('properties/', AdminPropertiesView.as_view(), name='admin_properties'),
     path('complaints/', AdminComplaintsView.as_view(), name='admin_complaints'),
+    # To'lovlar boshqaruvi (super admin).
     path('payments/', AdminPaymentsView.as_view(), name='admin_payments'),
+    path('payments/settings/', AdminPaymentSettingsView.as_view(), name='admin_payment_settings'),
+    path('payments/report/', AdminPaymentReportView.as_view(), name='admin_payment_report'),
+    path('payments/<int:pk>/action/', AdminPaymentActionView.as_view(), name='admin_payment_action'),
+    # To'lov usullari.
+    path('payment-methods/', AdminPaymentMethodListView.as_view(), name='admin_payment_methods'),
+    path('payment-methods/<int:pk>/', AdminPaymentMethodDetailView.as_view(), name='admin_payment_method_detail'),
+    # Limit paketlari (ro'yxat/yaratish va tahrir/o'chirish).
+    path('limits/', AdminLimitPlanView.as_view(), name='admin_limit_plans'),
+    path('limits/<int:pk>/', AdminLimitPlanView.as_view(), name='admin_limit_plan_detail'),
+    # Foydalanuvchi limitlari (qo'lda berish/bekor qilish).
+    path('user-limits/', AdminUserLimitView.as_view(), name='admin_user_limits'),
+    path('user-limits/<int:pk>/', AdminUserLimitDetailView.as_view(), name='admin_user_limit_detail'),
+    # Limit hodisalari jurnali va real vaqt kuzatuvi.
+    path('quota-logs/', AdminQuotaLogView.as_view(), name='admin_quota_logs'),
+    path('quota/overview/', AdminQuotaOverviewView.as_view(), name='admin_quota_overview'),
+    path('quota/report/', AdminQuotaReportView.as_view(), name='admin_quota_report'),
+    # Limit qoidalari (dinamik, stsenariy asosidagi boshqaruv).
+    path('limit-rules/', AdminLimitRuleView.as_view(), name='admin_limit_rules'),
+    path('limit-rules/<int:pk>/', AdminLimitRuleView.as_view(), name='admin_limit_rule_detail'),
     # New Super Admin endpoints
     path('command-center/', CommandCenterView.as_view(), name='command_center'),
     path('ai-monitoring/', AIMonitoringView.as_view(), name='ai_monitoring'),
@@ -36,6 +64,11 @@ urlpatterns = [
     path('security/block-ip/', BlockIPView.as_view(), name='block_ip'),
     path('change-password/', AdminPasswordChangeView.as_view(), name='change_password'),
     path('settings/', SiteSettingView.as_view(), name='site_settings'),
+    path('prices/history/', PriceHistoryView.as_view(), name='price_history'),
     path('news/', NewsView.as_view(), name='news'),
     path('online-users/', OnlineUsersView.as_view(), name='online_users'),
+    path('ai-config/', AIApiConfigView.as_view(), name='ai_config'),
+    path('ai-test/', AITestView.as_view(), name='ai_test'),
+    path('ai-credits/', AICreditCheckView.as_view(), name='ai_credits'),
+    path('calculator-texts/', CalculatorTextsView.as_view(), name='calculator_texts'),
 ]

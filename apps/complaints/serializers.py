@@ -14,3 +14,15 @@ class ComplaintSerializer(serializers.ModelSerializer):
         model = Complaint
         fields = '__all__'
         read_only_fields = ['complainant']
+
+    def validate(self, attrs):
+        # Yangi shikoyat kamida bitta nishonga (foydalanuvchi yoki e'lon)
+        # qaratilishi kerak — aks holda moderator uni tekshira olmaydi.
+        if self.instance is None:
+            targets = ('accused', 'property', 'material', 'store')
+            if not any(attrs.get(field) for field in targets):
+                raise serializers.ValidationError(
+                    "Shikoyat kamida bitta nishonga (foydalanuvchi yoki e'lon) "
+                    "qaratilishi kerak."
+                )
+        return attrs

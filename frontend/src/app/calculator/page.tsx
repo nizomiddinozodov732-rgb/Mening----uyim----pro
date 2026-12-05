@@ -2,11 +2,11 @@
 
 import { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
-import { api } from '@/store/useStore';
-import { 
-  Calculator as CalcIcon, Building2, Wrench, Layers, 
-  Download, Printer, Sparkles, Check, ChevronRight, 
-  Info, PieChart, Hammer, Compass, DollarSign, 
+import { api, useStore } from '@/store/useStore';
+import {
+  Calculator as CalcIcon, Building2, Wrench, Layers,
+  Download, Printer, Sparkles, Check, ChevronRight,
+  Info, PieChart, Hammer, Compass, DollarSign,
   Plus, Minus, RefreshCw, FileSpreadsheet, Clock, Users,
   Sliders, ArrowUpRight, ShieldCheck
 } from 'lucide-react';
@@ -51,8 +51,36 @@ export default function CalculatorPage() {
   const [activeTab, setActiveTab] = useState<'construction' | 'renovation'>('construction');
   const [currency, setCurrency] = useState<'UZS' | 'USD'>('UZS');
 
-  // Narxlar admin paneldan yuklanadi
+  // Narxlar va matnlar admin paneldan yuklanadi
   const [calcCfg, setCalcCfg] = useState(DEFAULT_CALC);
+  const { lang, setLang } = useStore();
+  const [texts, setTexts] = useState<Record<string, string>>({
+    page_badge: 'Sodda & Keng Qamrovli Kalkulyator',
+    page_title: 'Xarajatlarni Oson Hisoblang',
+    page_subtitle: "Kerakli yo'nalishni tanlang: Yangi uy qurish smetasi yoki mavjud uyni ta'mirlash (remont) xarajatlari.",
+    construction_title: '1. Uy Qurilishi',
+    construction_desc: "Poydevordan tomgacha: g'isht, sement, armatura, usta haqi va to'liq smeta.",
+    renovation_title: "2. Uyni Ta'mirlash (Remont)",
+    renovation_desc: 'Kvartira yoki hovli remonti: pol, shift, devorlar, oboy, santexnika va usta haqi.',
+    preset_label: 'Tayyor shablon:',
+    total_label: 'Umumiy Smetasi',
+    construction_params_title: 'Qurilish Parametrlari',
+    renovation_params_title: "Ta'mirlash Parametrlari",
+    area_label: 'Umumiy maydon:',
+    floors_label: 'Qavatlar soni',
+    wall_material_label: 'Devor materiali',
+    finish_label: 'Pardozlash holati',
+    roof_label: 'Tom qoplamasi',
+    heating_label: 'Isitish tizimi',
+    basement_label: "Yerto'la (Podval) qo'shish",
+    materials_title: "Materiallar ro'yxati",
+    breakdown_title: "Xarajatlar bo'linishi",
+    per_m2_label: '1 m² narxi',
+    materials_cost_label: 'Materiallar',
+    labor_cost_label: 'Ish haqi',
+    duration_label: 'Taxminiy muddat',
+    days_suffix: 'kun',
+  });
 
   useEffect(() => {
     api.get('/dashboard/settings/')
@@ -66,8 +94,18 @@ export default function CalculatorPage() {
           });
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
+
+  useEffect(() => {
+    api.get(`/dashboard/calculator-texts/?lang=${lang}`)
+      .then((res) => {
+        if (res.data?.texts) {
+          setTexts((prev) => ({ ...prev, ...res.data.texts }));
+        }
+      })
+      .catch(() => { });
+  }, [lang]);
 
   const USD_RATE = calcCfg.usd_rate;
 
@@ -327,15 +365,30 @@ export default function CalculatorPage() {
     <div className="flex flex-col gap-8 py-6">
       {/* Sarlavha */}
       <div className="text-center max-w-3xl mx-auto flex flex-col gap-3">
-        <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 text-xs font-bold uppercase tracking-wider mx-auto border border-blue-200 dark:border-blue-500/20">
-          <CalcIcon size={14} />
-          <span>Sodda & Keng Qamrovli Kalkulyator</span>
+        <div className="flex items-center justify-center gap-2 flex-wrap">
+          <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 text-xs font-bold uppercase tracking-wider border border-blue-200 dark:border-blue-500/20">
+            <CalcIcon size={14} />
+            <span>{texts.page_badge}</span>
+          </div>
+          <div className="inline-flex bg-slate-100 dark:bg-white/5 p-1 rounded-full text-xs font-bold">
+            {(['uz', 'ru', 'en'] as const).map((l) => (
+              <button
+                key={l}
+                type="button"
+                onClick={() => setLang(l)}
+                className={`px-2.5 py-1 rounded-full transition ${lang === l ? 'bg-blue-600 text-white shadow' : 'text-slate-500 hover:text-slate-800 dark:hover:text-white'
+                  }`}
+              >
+                {l.toUpperCase()}
+              </button>
+            ))}
+          </div>
         </div>
         <h1 className="text-3xl sm:text-5xl font-black text-slate-900 dark:text-white tracking-tight">
-          Xarajatlarni Oson Hisoblang
+          {texts.page_title}
         </h1>
         <p className="text-slate-500 text-sm sm:text-base">
-          Kerakli yo&apos;nalishni tanlang: Yangi uy qurish smetasi yoki mavjud uyni ta&apos;mirlash (remont) xarajatlari.
+          {texts.page_subtitle}
         </p>
       </div>
 
@@ -343,18 +396,17 @@ export default function CalculatorPage() {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-w-3xl mx-auto w-full">
         <button
           onClick={() => setActiveTab('construction')}
-          className={`p-5 rounded-3xl border-2 text-left transition-all duration-300 flex items-start gap-4 ${
-            activeTab === 'construction'
+          className={`p-5 rounded-3xl border-2 text-left transition-all duration-300 flex items-start gap-4 ${activeTab === 'construction'
               ? 'border-blue-600 bg-white dark:bg-slate-900 shadow-xl shadow-blue-600/10 ring-4 ring-blue-600/10'
               : 'border-slate-200 dark:border-white/10 glass hover:border-slate-300'
-          }`}
+            }`}
         >
           <div className={`p-3.5 rounded-2xl ${activeTab === 'construction' ? 'bg-blue-600 text-white' : 'bg-blue-50 dark:bg-blue-500/10 text-blue-600'}`}>
             <Building2 size={26} />
           </div>
           <div className="flex-1">
             <div className="flex items-center justify-between">
-              <span className="text-lg font-black text-slate-900 dark:text-white">1. Uy Qurilishi</span>
+              <span className="text-lg font-black text-slate-900 dark:text-white">{texts.construction_title}</span>
               {activeTab === 'construction' && (
                 <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300">
                   Faol
@@ -362,25 +414,24 @@ export default function CalculatorPage() {
               )}
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              Poydevordan tomgacha: g&apos;isht, sement, armatura, usta haqi va to&apos;liq smeta.
+              {texts.construction_desc}
             </p>
           </div>
         </button>
 
         <button
           onClick={() => setActiveTab('renovation')}
-          className={`p-5 rounded-3xl border-2 text-left transition-all duration-300 flex items-start gap-4 ${
-            activeTab === 'renovation'
+          className={`p-5 rounded-3xl border-2 text-left transition-all duration-300 flex items-start gap-4 ${activeTab === 'renovation'
               ? 'border-blue-600 bg-white dark:bg-slate-900 shadow-xl shadow-blue-600/10 ring-4 ring-blue-600/10'
               : 'border-slate-200 dark:border-white/10 glass hover:border-slate-300'
-          }`}
+            }`}
         >
           <div className={`p-3.5 rounded-2xl ${activeTab === 'renovation' ? 'bg-blue-600 text-white' : 'bg-amber-50 dark:bg-amber-500/10 text-amber-600'}`}>
             <Wrench size={26} />
           </div>
           <div className="flex-1">
             <div className="flex items-center justify-between">
-              <span className="text-lg font-black text-slate-900 dark:text-white">2. Uyni Ta&apos;mirlash (Remont)</span>
+              <span className="text-lg font-black text-slate-900 dark:text-white">{texts.renovation_title}</span>
               {activeTab === 'renovation' && (
                 <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-blue-100 dark:bg-blue-500/20 text-blue-700 dark:text-blue-300">
                   Faol
@@ -388,7 +439,7 @@ export default function CalculatorPage() {
               )}
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              Kvartira yoki hovli remonti: pol, shift, devorlar, oboy, santexnika va usta haqi.
+              {texts.renovation_desc}
             </p>
           </div>
         </button>
@@ -397,7 +448,7 @@ export default function CalculatorPage() {
       {/* Shablonlar va Valyuta paneli */}
       <div className="flex flex-wrap items-center justify-between gap-4 glass p-4 rounded-2xl">
         <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
-          <span className="text-xs font-bold text-slate-400 uppercase tracking-wider shrink-0">Tayyor shablon:</span>
+          <span className="text-xs font-bold text-slate-400 uppercase tracking-wider shrink-0">{texts.preset_label}</span>
           {activeTab === 'construction' ? (
             <>
               <button onClick={() => applyConstructionPreset('compact')} className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-white/5 hover:bg-blue-50 text-slate-700 dark:text-slate-300 hover:text-blue-600 transition shrink-0">
@@ -471,7 +522,7 @@ export default function CalculatorPage() {
           <div className="flex items-center justify-between border-b border-slate-200 dark:border-white/10 pb-4">
             <h2 className="text-xl font-black text-slate-900 dark:text-white flex items-center gap-2">
               <Sliders className="text-blue-600" size={20} />
-              {activeTab === 'construction' ? 'Qurilish Parametrlari' : 'Ta\'mirlash Parametrlari'}
+              {activeTab === 'construction' ? texts.construction_params_title : texts.renovation_params_title}
             </h2>
           </div>
 
@@ -480,7 +531,7 @@ export default function CalculatorPage() {
               {/* Maydon */}
               <div className="flex flex-col gap-2">
                 <div className="flex justify-between items-center text-sm font-bold text-slate-700 dark:text-slate-300">
-                  <span>Umumiy maydon:</span>
+                  <span>{texts.area_label}</span>
                   <div className="flex items-center gap-2">
                     <button
                       onClick={() => setCArea(Math.max(30, cArea - 10))}
@@ -510,18 +561,17 @@ export default function CalculatorPage() {
 
               {/* Qavatlar soni */}
               <div className="flex flex-col gap-2">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Qavatlar soni</label>
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">{texts.floors_label}</label>
                 <div className="grid grid-cols-4 gap-2">
                   {[1, 2, 3, 4].map((f) => (
                     <button
                       key={f}
                       type="button"
                       onClick={() => setCFloors(f)}
-                      className={`py-3 rounded-2xl text-xs font-bold border transition-all ${
-                        cFloors === f
+                      className={`py-3 rounded-2xl text-xs font-bold border transition-all ${cFloors === f
                           ? 'border-blue-600 bg-blue-50 dark:bg-blue-500/10 text-blue-600 ring-2 ring-blue-600/20'
                           : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-400'
-                      }`}
+                        }`}
                     >
                       {f} {f === 1 ? 'qavat' : 'qavatli'}
                     </button>
@@ -531,7 +581,7 @@ export default function CalculatorPage() {
 
               {/* Devor materiali */}
               <div className="flex flex-col gap-2">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Devor materiali</label>
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">{texts.wall_material_label}</label>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {[
                     { id: 'brick', name: "Pishgan g'isht", desc: 'Mustahkam' },
@@ -543,11 +593,10 @@ export default function CalculatorPage() {
                       key={m.id}
                       type="button"
                       onClick={() => setCWallMaterial(m.id as any)}
-                      className={`p-3 rounded-2xl text-left border transition-all ${
-                        cWallMaterial === m.id
+                      className={`p-3 rounded-2xl text-left border transition-all ${cWallMaterial === m.id
                           ? 'border-blue-600 bg-blue-50 dark:bg-blue-500/10 text-blue-600 ring-2 ring-blue-600/20'
                           : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-400'
-                      }`}
+                        }`}
                     >
                       <div className="text-xs font-black">{m.name}</div>
                       <div className="text-[10px] text-slate-500">{m.desc}</div>
@@ -558,7 +607,7 @@ export default function CalculatorPage() {
 
               {/* Pardozlash darajasi */}
               <div className="flex flex-col gap-2">
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Pardozlash holati</label>
+                <label className="text-xs font-bold text-slate-700 dark:text-slate-300">{texts.finish_label}</label>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   {[
                     { id: 'rough', title: 'Korobka (Qora suvoq)', note: 'Poydevor, devor, tom' },
@@ -569,11 +618,10 @@ export default function CalculatorPage() {
                       key={q.id}
                       type="button"
                       onClick={() => setCFinishLevel(q.id as any)}
-                      className={`p-3.5 rounded-2xl border text-left transition-all ${
-                        cFinishLevel === q.id
+                      className={`p-3.5 rounded-2xl border text-left transition-all ${cFinishLevel === q.id
                           ? 'border-blue-600 bg-blue-50 dark:bg-blue-500/10 text-blue-600 ring-2 ring-blue-600/20'
                           : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-400'
-                      }`}
+                        }`}
                     >
                       <div className="text-xs font-black">{q.title}</div>
                       <div className="text-[10px] text-slate-500">{q.note}</div>
@@ -585,7 +633,7 @@ export default function CalculatorPage() {
               {/* Tom va Isitish */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Tom qoplamasi</label>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">{texts.roof_label}</label>
                   <select
                     value={cRoofType}
                     onChange={(e) => setCRoofType(e.target.value)}
@@ -598,7 +646,7 @@ export default function CalculatorPage() {
                 </div>
 
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">Isitish tizimi</label>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-300">{texts.heating_label}</label>
                   <select
                     value={cHeating}
                     onChange={(e) => setCHeating(e.target.value)}
@@ -620,7 +668,7 @@ export default function CalculatorPage() {
                   className="rounded border-slate-300 text-blue-600 focus:ring-blue-500 h-4 w-4"
                 />
                 <div>
-                  <div className="text-xs font-bold text-slate-800 dark:text-slate-200">Yerto&apos;la (Podval) qo&apos;shish</div>
+                  <div className="text-xs font-bold text-slate-800 dark:text-slate-200">{texts.basement_label}</div>
                   <div className="text-[11px] text-slate-500">Chuqur poydevor, beton quyish va gidroizolyatsiya</div>
                 </div>
               </label>
@@ -671,11 +719,10 @@ export default function CalculatorPage() {
                       key={item.id}
                       type="button"
                       onClick={() => setRType(item.id as any)}
-                      className={`p-3.5 rounded-2xl border text-left transition-all ${
-                        rType === item.id
+                      className={`p-3.5 rounded-2xl border text-left transition-all ${rType === item.id
                           ? 'border-blue-600 bg-blue-50 dark:bg-blue-500/10 text-blue-600 ring-2 ring-blue-600/20'
                           : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-400'
-                      }`}
+                        }`}
                     >
                       <div className="text-xs font-black">{item.name}</div>
                       <div className="text-[10px] text-slate-500">{item.desc}</div>
@@ -780,13 +827,13 @@ export default function CalculatorPage() {
 
         {/* O'ng blok: Natija va Smeta Tafsilotlari */}
         <div className="lg:col-span-5 flex flex-col gap-6">
-          
+
           {/* Asosiy xulosa */}
           <div className="bg-gradient-to-br from-blue-600 via-indigo-600 to-blue-800 rounded-3xl p-6 sm:p-8 text-white shadow-xl shadow-blue-500/20 relative overflow-hidden">
             <div className="flex justify-between items-start">
               <div>
                 <span className="text-xs font-bold uppercase tracking-wider text-blue-100">
-                  {activeTab === 'construction' ? "Qurilishning Umumiy Smetasi" : "Ta'mirlashning Umumiy Smetasi"}
+                  {texts.total_label}
                 </span>
                 <div className="text-3xl sm:text-4xl font-black mt-1">
                   {formatMoney(current.totalCost)}
@@ -799,29 +846,29 @@ export default function CalculatorPage() {
 
             <div className="mt-6 pt-6 border-t border-white/20 grid grid-cols-2 gap-4">
               <div>
-                <div className="text-[11px] text-blue-100">1 m² uchun xarajat:</div>
+                <div className="text-[11px] text-blue-100">{texts.per_m2_label}:</div>
                 <div className="text-base font-bold mt-0.5">{formatMoney(current.perM2)}</div>
               </div>
               <div>
                 <div className="text-[11px] text-blue-100 flex items-center gap-1">
                   <Clock size={12} />
-                  <span>Taxminiy muddat:</span>
+                  <span>{texts.duration_label}:</span>
                 </div>
                 <div className="text-base font-bold mt-0.5">
                   {activeTab === 'construction'
-                    ? `~${'buildDays' in current ? current.buildDays : 0} kun`
-                    : `~${'renovDays' in current ? current.renovDays : 0} kun`}
+                    ? `~${'buildDays' in current ? current.buildDays : 0} ${texts.days_suffix}`
+                    : `~${'renovDays' in current ? current.renovDays : 0} ${texts.days_suffix}`}
                 </div>
               </div>
             </div>
 
             <div className="mt-4 pt-4 border-t border-white/10 grid grid-cols-2 gap-2 text-xs">
               <div className="bg-white/10 rounded-2xl p-2.5">
-                <div className="text-blue-100 text-[10px]">Materiallar:</div>
+                <div className="text-blue-100 text-[10px]">{texts.materials_cost_label}:</div>
                 <div className="font-bold text-sm mt-0.5">{formatMoney(current.materialsSum)} (60%)</div>
               </div>
               <div className="bg-white/10 rounded-2xl p-2.5">
-                <div className="text-blue-100 text-[10px]">Ustalar ish haqi:</div>
+                <div className="text-blue-100 text-[10px]">{texts.labor_cost_label}:</div>
                 <div className="font-bold text-sm mt-0.5">{formatMoney(current.laborSum)} (40%)</div>
               </div>
             </div>
@@ -832,7 +879,7 @@ export default function CalculatorPage() {
             <h3 className="text-base font-bold text-slate-800 dark:text-slate-200 flex items-center justify-between">
               <span className="flex items-center gap-2">
                 <Hammer className="text-blue-600" size={18} />
-                Zarur Materiallar Miqdori
+                {texts.materials_title}
               </span>
               <span className="text-[11px] text-slate-400 font-normal">Fizik hisob-kitob</span>
             </h3>
@@ -856,7 +903,7 @@ export default function CalculatorPage() {
           <div className="glass p-6 sm:p-7 rounded-3xl flex flex-col gap-4">
             <h3 className="text-base font-bold text-slate-800 dark:text-slate-200 flex items-center gap-2">
               <PieChart className="text-blue-600" size={18} />
-              Bosqichma-bosqich Xarajatlar
+              {texts.breakdown_title}
             </h3>
 
             <div className="space-y-3">
@@ -900,7 +947,7 @@ export default function CalculatorPage() {
           <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-500/10 border border-amber-200 dark:border-amber-500/20 text-xs text-amber-700 dark:text-amber-400 flex items-start gap-2.5 leading-relaxed">
             <Info size={16} className="text-amber-500 flex-shrink-0 mt-0.5" />
             <span>
-              <strong>Maslahat:</strong> Qurilish va ta&apos;mirlash ishlarida doim kutilmagan qo&apos;shimcha xarajatlar uchun 
+              <strong>Maslahat:</strong> Qurilish va ta&apos;mirlash ishlarida doim kutilmagan qo&apos;shimcha xarajatlar uchun
               kamida 5-10% moliyaviy zaxira saqlash tavsiya etiladi.
             </span>
           </div>

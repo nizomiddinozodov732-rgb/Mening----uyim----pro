@@ -8,9 +8,11 @@ import {
   Star, ShieldCheck, Clock, Phone, MessageSquare, Compass,
   ChevronLeft, CheckCircle2, Award, Briefcase,
   Calendar, TrendingUp, Eye, Zap, PenTool, Layers,
-  Building2, Ruler, Lightbulb,
+  Building2, Ruler, Lightbulb, Send, MessageCircle,
 } from 'lucide-react';
 import RatingSection from '@/components/RatingSection';
+import Avatar from '@/components/Avatar';
+import { buildTelegramLink, buildWhatsappLink } from '@/lib/contact';
 
 interface Provider {
   id: number;
@@ -27,6 +29,8 @@ interface Provider {
     id: number; username: string; first_name: string; last_name: string;
     phone: string; avatar: string | null; rating: number; rating_count: number;
     profession: string; profession_display: string;
+    telegram?: string; whatsapp?: string;
+    initials?: string; avatar_color?: string;
     is_verified: boolean; is_online: boolean; bio: string;
   };
 }
@@ -68,7 +72,8 @@ export default function ArchitectDetail() {
 
   const u = provider.user;
   const fullName = `${u.first_name} ${u.last_name}`;
-  const avatar = u.avatar || 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?w=300';
+  const telegramLink = buildTelegramLink(u.telegram);
+  const whatsappLink = buildWhatsappLink(u.whatsapp);
 
   const stats = [
     { icon: Clock,      label: 'Tajriba',   value: `${provider.experience_years} yil`, color: 'tag-violet' },
@@ -104,9 +109,8 @@ export default function ArchitectDetail() {
             )}
           </div>
           <div className="absolute bottom-0 left-6 sm:left-8 translate-y-1/2">
-            <div className="w-24 h-24 rounded-2xl overflow-hidden border-4 border-[var(--surface)] shadow-xl bg-[var(--bg-2)]">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={avatar} alt={fullName} className="w-full h-full object-cover" />
+            <div className="rounded-2xl overflow-hidden border-4 border-[var(--surface)] shadow-xl bg-[var(--bg-2)]">
+              <Avatar user={u} size={96} rounded="rounded-none" alt={fullName} />
             </div>
           </div>
         </div>
@@ -147,15 +151,29 @@ export default function ArchitectDetail() {
         </div>
 
         {/* Actions */}
-        <div className="flex gap-3 px-6 sm:px-8 pb-6">
+        <div className="flex flex-wrap gap-3 px-6 sm:px-8 pb-6">
           <button type="button" onClick={handleChat}
-            className="flex-1 py-3 rounded-2xl text-sm font-bold bg-violet-600 hover:bg-violet-700 text-white flex items-center justify-center gap-2 shadow-lg shadow-violet-600/20 transition-all">
+            className="flex-1 min-w-[160px] py-3 rounded-2xl text-sm font-bold bg-violet-600 hover:bg-violet-700 text-white flex items-center justify-center gap-2 shadow-lg shadow-violet-600/20 transition-all">
             <MessageSquare size={16} /> Loyihani muhokama qilish
           </button>
-          <a href={`tel:${u.phone}`}
-            className="py-3 px-5 rounded-2xl text-sm font-bold border border-[var(--border)] text-[var(--text-2)] hover:border-violet-400 hover:text-violet-600 flex items-center justify-center gap-2 transition-all">
-            <Phone size={16} /> Qo&apos;ng&apos;iroq
-          </a>
+          {telegramLink && (
+            <a href={telegramLink} target="_blank" rel="noopener noreferrer"
+              className="py-3 px-5 rounded-2xl text-sm font-bold border border-sky-300 dark:border-sky-500/40 text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-500/10 flex items-center justify-center gap-2 transition-all">
+              <Send size={16} /> Telegram
+            </a>
+          )}
+          {whatsappLink && (
+            <a href={whatsappLink} target="_blank" rel="noopener noreferrer"
+              className="py-3 px-5 rounded-2xl text-sm font-bold border border-emerald-300 dark:border-emerald-500/40 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-500/10 flex items-center justify-center gap-2 transition-all">
+              <MessageCircle size={16} /> WhatsApp
+            </a>
+          )}
+          {u.phone && (
+            <a href={`tel:${u.phone}`}
+              className="py-3 px-5 rounded-2xl text-sm font-bold border border-[var(--border)] text-[var(--text-2)] hover:border-violet-400 hover:text-violet-600 flex items-center justify-center gap-2 transition-all">
+              <Phone size={16} /> Qo&apos;ng&apos;iroq
+            </a>
+          )}
         </div>
       </div>
 

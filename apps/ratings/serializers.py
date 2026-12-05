@@ -14,3 +14,14 @@ class RatingSerializer(serializers.ModelSerializer):
         if value < 1 or value > 5:
             raise serializers.ValidationError("Yulduzchalar 1 dan 5 gacha bo'lishi kerak.")
         return value
+
+    def validate(self, attrs):
+        # Reyting nishonini (target_user) o'zgartirish `unique_together`
+        # buzilishiga (500) olib kelishi mumkin — buni oldini olamiz.
+        if self.instance is not None:
+            new_target = attrs.get('target_user', self.instance.target_user)
+            if new_target != self.instance.target_user:
+                raise serializers.ValidationError(
+                    {'target_user': "Reyting nishonini o'zgartirib bo'lmaydi."}
+                )
+        return attrs

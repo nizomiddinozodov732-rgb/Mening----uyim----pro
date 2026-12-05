@@ -268,6 +268,26 @@ class SiteSetting(models.Model):
         return obj
 
 
+class PriceChangeLog(models.Model):
+    """Kalkulyator narxlari o'zgarish tarixi (faqat super admin ko'radi)."""
+    changed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='price_changes'
+    )
+    section = models.CharField(max_length=50, blank=True)  # usd_rate / construction / renovation
+    field_key = models.CharField(max_length=100)
+    field_label = models.CharField(max_length=255, blank=True)
+    old_value = models.CharField(max_length=100, blank=True)
+    new_value = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.field_key}: {self.old_value} → {self.new_value}"
+
+
 class News(models.Model):
     """Bosh sahifadagi yangiliklar"""
     title = models.CharField(max_length=255)
@@ -283,3 +303,47 @@ class News(models.Model):
 
     def __str__(self):
         return self.title
+
+
+class AIApiConfig(models.Model):
+    """AI API sozlamalari va kalkulyator matnlari — faqat super admin boshqaradi."""
+    api_key = models.TextField(blank=True, default='', help_text="AI API kaliti")
+    api_base_url = models.CharField(
+        max_length=500, default='https://openrouter.ai/api/v1', blank=True
+    )
+    api_model = models.CharField(
+        max_length=200, default='deepseek/deepseek-chat:free', blank=True
+    )
+    total_credits = models.FloatField(default=0)
+    used_credits = models.FloatField(default=0)
+    remaining_credits = models.FloatField(default=0)
+    low_credit_threshold = models.FloatField(default=1.0)
+    credits_last_checked = models.DateTimeField(null=True, blank=True)
+    calculator_texts = models.JSONField(default=dict, blank=True)
+    is_active = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
+        null=True, blank=True, related_name='ai_config_updates'
+    )
+
+    class Meta:
+        verbose_name = "AI API Sozlamalari"
+        verbose_name_plural = "AI API Sozlamalari"
+
+    def __str__(self):
+        return f"AI API Config (active={self.is_active})"
+
+    @classmethod
+    def get_config(cls):
+        obj, _ = cls.objects.get_or_create(id=1)
+        return obj
+
+    @property
+    def masked_key(self):
+        """API kalitining faqat oxirgi 6 ta belgisini ko'rsatadi."""
+        if not self.api_key:
+            return ''
+        if len(self.api_key) < 10:
+            return '***'
+        return f"{'*' * min(16, len(self.api_key) - 6)}{self.api_key[-6:]}"

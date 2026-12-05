@@ -12,6 +12,7 @@ import {
 import Link from 'next/link';
 import WishlistButton from '@/components/WishlistButton';
 import ConfirmDeleteModal from '@/components/ConfirmDeleteModal';
+import Avatar from '@/components/Avatar';
 import { useStore as useWishlist } from '@/store/useStore';
 
 type Tab = 'overview' | 'edit' | 'properties' | 'wishlist' | 'password';
@@ -25,7 +26,7 @@ export default function Profile() {
 
   /* ── Edit form ────────────────────────────────────────── */
   const [form, setForm] = useState({
-    first_name: '', last_name: '', phone: '', bio: '', profession: '',
+    first_name: '', last_name: '', phone: '', telegram: '', whatsapp: '', bio: '', profession: '',
   });
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [avatarFile,    setAvatarFile]    = useState<File | null>(null);
@@ -58,6 +59,8 @@ export default function Profile() {
         first_name: user.first_name,
         last_name:  user.last_name,
         phone:      user.phone,
+        telegram:   user.telegram || '',
+        whatsapp:   user.whatsapp || '',
         bio:        user.bio || '',
         profession: user.profession,
       });
@@ -97,6 +100,8 @@ export default function Profile() {
       fd.append('first_name', form.first_name);
       fd.append('last_name',  form.last_name);
       fd.append('phone',      form.phone);
+      fd.append('telegram',   form.telegram);
+      fd.append('whatsapp',   form.whatsapp);
       fd.append('bio',        form.bio);
       fd.append('profession', form.profession);
       if (avatarFile) fd.append('avatar', avatarFile);
@@ -154,8 +159,6 @@ export default function Profile() {
     }
   };
 
-  const currentAvatar = avatarPreview || user.avatar || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200';
-
   const NAV: { id: Tab; label: string; icon: typeof UserIcon }[] = [
     { id: 'overview',    label: 'Profil',        icon: UserIcon  },
     { id: 'edit',        label: 'Tahrirlash',     icon: Edit3     },
@@ -175,8 +178,7 @@ export default function Profile() {
           {/* Avatar */}
           <div className="relative shrink-0">
             <div className="w-24 h-24 rounded-2xl overflow-hidden border-4 border-[var(--surface)] shadow-xl bg-[var(--bg-2)]">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={currentAvatar} alt={user.username} className="w-full h-full object-cover" />
+              <Avatar user={avatarPreview ? { avatar: avatarPreview } : user} size={96} rounded="rounded-none" alt={user.username} />
             </div>
             <button type="button" onClick={() => avatarRef.current?.click()}
               className="absolute -bottom-1 -right-1 w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-lg hover:bg-blue-700 transition-all">
@@ -297,8 +299,7 @@ export default function Profile() {
               {/* Avatar */}
               <div className="flex items-center gap-4 p-4 rounded-xl bg-[var(--bg-2)] border border-[var(--border)]">
                 <div className="w-16 h-16 rounded-xl overflow-hidden border-2 border-[var(--border)] shrink-0">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={currentAvatar} alt="" className="w-full h-full object-cover" />
+                  <Avatar user={avatarPreview ? { avatar: avatarPreview } : user} size={64} rounded="rounded-none" />
                 </div>
                 <div className="flex-1">
                   <p className="text-sm font-bold text-[var(--text)]">Profil rasmi</p>
@@ -342,6 +343,16 @@ export default function Profile() {
                     <option value="repairman">Ta&apos;mirlovchi</option>
                     <option value="architect">Me&apos;mor</option>
                   </select>
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-sm font-semibold text-[var(--text-2)]">Telegram</label>
+                  <input value={form.telegram} onChange={e => setForm({...form, telegram: e.target.value})}
+                    className="glass-input px-4 py-2.5" placeholder="@username yoki +998901234567" />
+                </div>
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-sm font-semibold text-[var(--text-2)]">WhatsApp <span className="font-normal text-[var(--text-3)]">(ixtiyoriy)</span></label>
+                  <input value={form.whatsapp} onChange={e => setForm({...form, whatsapp: e.target.value})}
+                    className="glass-input px-4 py-2.5" placeholder="+998901234567" type="tel" />
                 </div>
               </div>
 
