@@ -21,7 +21,9 @@ export async function askAI(
 ): Promise<string | null> {
   try {
     const url = mode === 'admin' ? '/ai/admin-chat/' : '/ai/chat/';
-    const { data } = await api.post(url, { messages });
+    // AI javobi sekin kelishi mumkin — global 10s o'rniga uzoqroq kutamiz
+    // (server tomonidagi AI_TIMEOUT=30s dan kattaroq bo'lishi kerak).
+    const { data } = await api.post(url, { messages }, { timeout: 45000 });
     const reply = typeof data?.reply === 'string' ? data.reply.trim() : '';
     return reply || null;
   } catch {

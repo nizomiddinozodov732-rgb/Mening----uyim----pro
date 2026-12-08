@@ -19,6 +19,9 @@ interface LimitPlan {
   quantity: number;
   duration_days: number;
   duration_label: string;
+  period_days: number;
+  is_recurring: boolean;
+  period_label: string;
   price: string;
 }
 
@@ -434,9 +437,17 @@ export default function QuotaPage() {
                         {plan.plan_type_display}
                       </span>
                       <span>
-                        {plan.quantity === 0 ? 'Cheksiz joy' : `${plan.quantity} ta joy`}
+                        {plan.is_recurring
+                          ? (plan.quantity === 0
+                              ? `${plan.period_label}: cheksiz`
+                              : `${plan.period_label}: ${plan.quantity} ta amal`)
+                          : (plan.quantity === 0 ? 'Cheksiz joy' : `${plan.quantity} ta joy`)}
                       </span>
-                      <span>Muddat: {plan.duration_label}</span>
+                      <span>
+                        {plan.is_recurring
+                          ? 'Avtomatik yangilanadi'
+                          : `Muddat: ${plan.duration_label}`}
+                      </span>
                     </p>
                   </div>
                   <p className="text-right shrink-0">

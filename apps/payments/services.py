@@ -81,11 +81,15 @@ def grant_user_limit(user, *, name, quantity, plan_type=None, kind=None,
                + (f" — admin: {getattr(by, 'username', '')}" if by else ""),
     )
     if notify_user:
+        if limit.auto_renew and limit.period_days:
+            when = f"har {limit.period_days} kunda yangilanadi"
+        elif duration_days:
+            when = f"muddat: {duration_days} kun"
+        else:
+            when = 'muddatsiz'
         notify(
             user, notify_kind, f"«{limit.name}» limiti berildi",
-            f"{quantity or 'Cheksiz'} ta joy • muddat: "
-            + (f"{duration_days} kun" if duration_days else 'muddatsiz')
-            + (" • avtomatik yangilanadi" if limit.auto_renew else ""),
+            f"{quantity or 'Cheksiz'} ta joy • {when}",
             severity='info', percent=0,
         )
     logger.info("limit granted: user=%s name=%s qty=%s by=%s",

@@ -1311,3 +1311,196 @@ class LimitArchitectureV2Tests(LimitTestMixin, TestCase):
         unread = self.client.get(
             '/api/v1/payments/limit-notifications/', {'unread': '1'})
         self.assertEqual(unread.json()['count'], 2)
+
+
+class PeriodLimitTests(LimitTestMixin, TestCase):
+    """Vaqt oralig'i (kuniga/haftasiga/oyiga) bo'yicha limitlar.
+
+    Ikki xil limit mezoni tekshiriladi:
+
+    - **E'lonlar soni bo'yicha** (`period_days == 0`) — muddatsiz N ta e'lon.
+    - **Vaqt oralig'i bo'yicha** (`period_days > 0`) — har davr boshida (kuniga=1,
+      haftasiga=7, oyiga=30) hisob nolga tushib, N ta amal qaytadan ruxsat etiladi.
+    """
+
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+        self.user = User.objects.create_user(
+            username='customer', password='StrongPass123', profession='customer',
+        )
+        self.super_admin = User.objects.create_user(
+            username='super', password='StrongPass123', is_super_admin=True,
+        )
+
+    def _grant_period_limit(self, quantity, period_days=1, used=0, expires_in=None):
+        from .models import UserLimit
+        delta = period_days if expires_in is None else expires_in
+        return UserLimit.objects.create(
+            user=self.user, plan_type='count', name='Davr paketi', kind='listing',
+            quantity=quantity, used=used, auto_renew=True, period_days=period_days,
+            expires_at=timezone.now() + timedelta(days=delta), source='manual',
+        )
+
+    def _property_payload(self, title):
+        return {
+            'title': title, 'property_type': 'house', 'price': '150000',
+            'location': 'Toshkent', 'area': 90, 'description': 'x',
+        }
+
+    # ── Davr ko'rinishlari (label / recurring) ──────────────────
+
+    def test_period_labels_and_recurring_flag(self):
+        from .models import LimitPlan
+        cases = ((0, 'Davrsiz', False), (1, 'Kuniga', True),
+                 (7, 'Haftasiga', True), (30, 'Oyiga', True))
+        for days, label, recurring in cases:
+            plan = LimitPlan(group='customer', name=f'p{days}', quantity=1,
+                             period_days=days, price=0)
+            self.assertEqual(plan.period_label, label)
+            self.assertEqual(plan.is_recurring, recurring)
+
+    # ── Admin: davr bilan paket yaratish/tahrirlash ─────────────
+
+    def test_admin_creates_period_plan(self):
+        self.client.force_authenticate(user=self.super_admin)
+        resp = self.client.post('/api/v1/dashboard/limits/', {
+            'group': 'customer', 'kind': 'listing', 'name': 'Kuniga 2 ta',
+            'quantity': 2, 'period_days': 1, 'price': '10000',
+        }, format='json')
+        self.assertEqual(resp.status_code, 201, resp.data)
+        data = resp.json()
+        self.assertEqual(data['period_days'], 1)
+        self.assertTrue(data['is_recurring'])
+        self.assertEqual(data['period_label'], 'Kuniga')
+        # Davr uzunligi muddat sifatida ham ishlatiladi.
+        self.assertEqual(data['duration_days'], 1)
+
+    def test_admin_creates_one_time_count_plan(self):
+        self.client.force_authenticate(user=self.super_admin)
+        resp = self.client.post('/api/v1/dashboard/limits/', {
+            'group': 'seller', 'kind': 'listing', 'name': "10 ta e'lon",
+            'quantity': 10, 'period_days': 0, 'price': '50000',
+        }, format='json')
+        self.assertEqual(resp.status_code, 201, resp.data)
+        data = resp.json()
+        self.assertEqual(data['period_days'], 0)
+        self.assertFalse(data['is_recurring'])
+        self.assertEqual(data['duration_days'], 0)  # e'lonlar soni — muddatsiz
+
+    def test_admin_rejects_invalid_period(self):
+        self.client.force_authenticate(user=self.super_admin)
+        base = {'group': 'customer', 'kind': 'listing', 'name': 'x',
+                'quantity': 1, 'price': '1'}
+        negative = self.client.post(
+            '/api/v1/dashboard/limits/', {**base, 'period_days': -1}, format='json')
+        self.assertEqual(negative.status_code, 400)
+        non_int = self.client.post(
+            '/api/v1/dashboard/limits/', {**base, 'period_days': 'abc'}, format='json')
+        self.assertEqual(non_int.status_code, 400)
+
+    def test_admin_updates_plan_period(self):
+        plan = self._make_plan(quantity=1, name='Oddiy paket')
+        self.client.force_authenticate(user=self.super_admin)
+        resp = self.client.put(f'/api/v1/dashboard/limits/{plan.id}/', {
+            'period_days': 7,
+        }, format='json')
+        self.assertEqual(resp.status_code, 200, resp.data)
+        self.assertEqual(resp.json()['period_days'], 7)
+        self.assertTrue(resp.json()['is_recurring'])
+        self.assertEqual(resp.json()['duration_days'], 7)
+
+    # ── Avtomatik berish (default paket) ────────────────────────
+
+    def test_default_period_plan_is_granted_recurring(self):
+        from .models import LimitPlan
+        from .quota import grant_default_limit
+        LimitPlan.objects.filter(group='customer', is_default=True).delete()
+        LimitPlan.objects.create(
+            group='customer', kind='listing', name='Kuniga 5', quantity=5,
+            period_days=1, price=0, is_default=True,
+        )
+        limit = grant_default_limit(self.user)
+        self.assertIsNotNone(limit)
+        self.assertTrue(limit.auto_renew)
+        self.assertEqual(limit.period_days, 1)
+        self.assertEqual(limit.quantity, 5)
+        self.assertIsNotNone(limit.expires_at)
+
+    # ── Limit ishlashi (ruxsat → tugash → bloklash) ─────────────
+
+    def test_period_limit_allows_then_blocks(self):
+        from .quota import PaymentRequired, enforce_quota
+        from apps.properties.models import Property
+        # Avval mavjud e'lon (aks holda tugagach "birinchi bepul" yo'li ishga tushadi).
+        Property.objects.create(
+            title='mavjud', property_type='house', price=100000,
+            location='Toshkent', area=100, description='t', owner=self.user,
+        )
+        self._grant_period_limit(quantity=2, period_days=1)
+        first = enforce_quota(self.user, 'listing')
+        second = enforce_quota(self.user, 'listing')
+        self.assertTrue(first['allowed'])
+        self.assertEqual(second['remaining'], 0)
+        with self.assertRaises(PaymentRequired):
+            enforce_quota(self.user, 'listing')
+        self.assertTrue(
+            QuotaLog.objects.filter(user=self.user, action='blocked').exists()
+        )
+
+    def test_period_limit_zero_quantity_is_unlimited(self):
+        from .quota import enforce_quota
+        self._grant_period_limit(quantity=0, period_days=1)
+        result = enforce_quota(self.user, 'listing')
+        self.assertTrue(result['allowed'])
+        self.assertTrue(result['unlimited_in_period'])
+
+    def test_period_limit_via_api(self):
+        self._grant_period_limit(quantity=2, period_days=7)
+        self.client.force_authenticate(user=self.user)
+        first = self.client.post(
+            '/api/v1/properties/', self._property_payload('1-uy'), format='json')
+        self.assertEqual(first.status_code, 201, first.data)
+        second = self.client.post(
+            '/api/v1/properties/', self._property_payload('2-uy'), format='json')
+        self.assertEqual(second.status_code, 201, second.data)
+        third = self.client.post(
+            '/api/v1/properties/', self._property_payload('3-uy'), format='json')
+        self.assertEqual(third.status_code, 402, third.data)
+
+    # ── Avtomatik yangilanish (davr boshi) ──────────────────────
+
+    def test_period_limit_renews_and_resets_usage(self):
+        from .quota import get_quota_status
+        limit = self._grant_period_limit(
+            quantity=1, period_days=1, used=1, expires_in=-1)
+        status = get_quota_status(self.user)
+        limit.refresh_from_db()
+        self.assertEqual(limit.renewed_count, 1)
+        self.assertEqual(limit.used, 0)
+        self.assertGreater(limit.expires_at, timezone.now())
+        self.assertTrue(status['active'])
+        self.assertTrue(
+            QuotaLog.objects.filter(user=self.user, action='limit_renewed').exists()
+        )
+        self.assertTrue(
+            LimitNotification.objects.filter(user=self.user, kind='renewed').exists()
+        )
+
+    # ── Sotib olish orqali davr limiti ──────────────────────────
+
+    def test_payment_grants_recurring_limit(self):
+        plan = self._make_plan(quantity=3, name='Oylik 3')
+        plan.period_days = 30
+        plan.save()
+        payment = Payment.objects.create(
+            user=self.user, amount=plan.price, method='payme', status='pending',
+            kind='limit', limit_plan=plan, order_id='period-1',
+        )
+        payment.apply_entitlement()
+        limit = UserLimit.objects.get(user=self.user, payment=payment, is_active=True)
+        self.assertTrue(limit.auto_renew)
+        self.assertEqual(limit.period_days, 30)
+        self.assertEqual(limit.quantity, 3)
+        self.assertIsNotNone(limit.expires_at)
+

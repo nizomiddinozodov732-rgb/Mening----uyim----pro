@@ -306,17 +306,24 @@ export default function AISettingsPage() {
 
             <div className="flex flex-col gap-1.5">
               <label className="text-sm font-bold text-slate-600 dark:text-slate-400">AI Model</label>
-              <select
+              <input
+                type="text"
+                list="ai-model-options"
                 value={apiModel}
                 onChange={(e) => setApiModel(e.target.value)}
+                placeholder="Masalan: deepseek-chat yoki gpt-4o-mini"
                 className="px-4 py-2.5 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#080711] text-sm focus:border-violet-500 outline-none transition-all text-slate-800 dark:text-white"
-              >
+              />
+              <datalist id="ai-model-options">
                 {DEFAULT_MODELS.map((m) => (
                   <option key={m.value} value={m.value}>
                     {m.label} ({m.provider})
                   </option>
                 ))}
-              </select>
+              </datalist>
+              <p className="text-xs text-slate-400">
+                Ro&apos;yxatdan tanlang yoki o&apos;z modelingizni yozing (masalan: deepseek-chat, llama-3.3-70b-versatile).
+              </p>
             </div>
 
             <label className="flex items-center gap-3 cursor-pointer">

@@ -20,6 +20,9 @@ interface LimitPlan {
   quantity: number;
   duration_days: number;
   duration_label: string;
+  period_days: number;
+  is_recurring: boolean;
+  period_label: string;
   price: string;
   is_active: boolean;
   is_default: boolean;
@@ -201,12 +204,23 @@ const GROUP_DEFAULT_KIND: Record<string, string> = {
 const kindPlanType = (kind: string): 'count' | 'time' =>
   kind === 'service' ? 'time' : 'count';
 
+// Vaqt oralig'i (davr) variantlari: 0 — davrsiz (e'lonlar soni bo'yicha),
+// 1 — kuniga, 7 — haftasiga, 30 — oyiga. Tanlangan davr boshida hisob
+// nolga tushadi va paketdagi amal soni qaytadan ruxsat etiladi.
+const PERIOD_OPTIONS = [
+  { value: 0, label: "Davrsiz (e'lonlar soni bo'yicha)" },
+  { value: 1, label: 'Kuniga' },
+  { value: 7, label: 'Haftasiga' },
+  { value: 30, label: 'Oyiga' },
+];
+
 const EMPTY_PLAN = {
   group: 'customer',
   kind: 'listing',
   name: '',
   quantity: 1,
   duration_days: 0,
+  period_days: 0,
   price: '50000',
   sort_order: 0,
   is_active: true,
@@ -441,7 +455,7 @@ export default function AdminLimitsPage() {
   useEffect(() => {
     if (!isSuperAdmin) return;
     api.get('/auth/admin/users/')
-      .then((res) => setUsers(res.data.results ?? res.data))
+      .then((res) => setUsers(toList<AdminUserOption>(res.data)))
       .catch((err) => console.error('Error fetching users:', err));
   }, [isSuperAdmin]);
 
@@ -645,11 +659,13 @@ export default function AdminLimitsPage() {
     setSavingPlan(true);
     try {
       const isTime = kindPlanType(editingPlan.kind) === 'time';
+      const periodDays = Number(editingPlan.period_days) || 0;
       const res = await api.put(`/dashboard/limits/${editingPlan.id}/`, {
         kind: editingPlan.kind,
         name: editingPlan.name,
         quantity: Number(editingPlan.quantity),
-        duration_days: isTime ? Number(editingPlan.duration_days) : 0,
+        duration_days: periodDays ? periodDays : (isTime ? Number(editingPlan.duration_days) : 0),
+        period_days: periodDays,
         price: String(editingPlan.price),
         sort_order: Number(editingPlan.sort_order),
         is_active: editingPlan.is_active,
@@ -671,12 +687,14 @@ export default function AdminLimitsPage() {
     setCreatingPlan(true);
     try {
       const isTime = kindPlanType(planForm.kind) === 'time';
+      const periodDays = Number(planForm.period_days) || 0;
       const res = await api.post('/dashboard/limits/', {
         group: planForm.group,
         kind: planForm.kind,
         name: planForm.name,
         quantity: Number(planForm.quantity),
-        duration_days: isTime ? Number(planForm.duration_days) : 0,
+        duration_days: periodDays ? periodDays : (isTime ? Number(planForm.duration_days) : 0),
+        period_days: periodDays,
         price: String(planForm.price),
         sort_order: Number(planForm.sort_order),
         is_active: planForm.is_active,
@@ -1541,16 +1559,36 @@ export default function AdminLimitsPage() {
                   className="px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-black/30 text-sm" />
               </label>
               <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-bold text-slate-500">Limit mezoni (vaqt oralig&apos;i)</span>
+                <select value={planForm.period_days}
+                  onChange={(e) => {
+                    const period_days = Number(e.target.value);
+                    setPlanForm({
+                      ...planForm, period_days,
+                      duration_days: period_days
+                        ? period_days
+                        : (planFormType === 'time' ? (planForm.duration_days || 30) : 0),
+                    });
+                  }}
+                  className="px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-black/30 text-sm">
+                  {PERIOD_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>{o.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1">
                 <span className="text-[11px] font-bold text-slate-500">
-                  {planFormType === 'time'
-                    ? 'Joy soni (0 = muddat ichida cheksiz)'
-                    : "E'lon/mahsulot soni (0 = cheksiz)"}
+                  {planForm.period_days
+                    ? 'Bir davrdagi amal soni (0 = cheksiz)'
+                    : planFormType === 'time'
+                      ? 'Joy soni (0 = muddat ichida cheksiz)'
+                      : "E'lon/mahsulot soni (0 = cheksiz)"}
                 </span>
                 <input type="number" min={0} value={planForm.quantity}
                   onChange={(e) => setPlanForm({ ...planForm, quantity: Number(e.target.value) })}
                   className="px-3 py-2 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-black/30 text-sm" />
               </label>
-              {planFormType === 'time' && (
+              {planFormType === 'time' && !planForm.period_days && (
                 <label className="flex flex-col gap-1">
                   <span className="text-[11px] font-bold text-slate-500">Muddat (kun)</span>
                   <input type="number" min={1} value={planForm.duration_days}
@@ -1604,6 +1642,7 @@ export default function AdminLimitsPage() {
                 <th className="px-4 py-3">Turi</th>
                 <th className="px-4 py-3">Joy soni</th>
                 <th className="px-4 py-3">Muddat</th>
+                <th className="px-4 py-3">Davr</th>
                 <th className="px-4 py-3">Narx</th>
                 <th className="px-4 py-3 text-center">Holat</th>
                 <th className="px-4 py-3 text-right">Amallar</th>
@@ -1611,7 +1650,7 @@ export default function AdminLimitsPage() {
             </thead>
             <tbody className="divide-y divide-slate-50 dark:divide-white/5">
               {plans.length === 0 ? (
-                <tr><td colSpan={9} className="px-4 py-10 text-center text-slate-400">Limit paketlari topilmadi.</td></tr>
+                <tr><td colSpan={10} className="px-4 py-10 text-center text-slate-400">Limit paketlari topilmadi.</td></tr>
               ) : plans.map((p) => {
                 const isEditing = editingPlan?.id === p.id;
                 const row = isEditing ? editingPlan! : p;
@@ -1683,12 +1722,39 @@ export default function AdminLimitsPage() {
                     </td>
                     <td className="px-4 py-3">
                       {isEditing ? (
-                        isTime ? (
+                        row.period_days ? (
+                          <span className="text-slate-400 text-xs">Har davrda yangilanadi</span>
+                        ) : isTime ? (
                           <input type="number" min={1} value={row.duration_days}
                             onChange={(e) => setEditingPlan({ ...row, duration_days: Number(e.target.value) })}
                             className="w-20 px-2 py-1 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-black/30 text-sm" />
                         ) : <span className="text-slate-400 text-xs">Muddatsiz</span>
                       ) : p.duration_label}
+                    </td>
+                    <td className="px-4 py-3">
+                      {isEditing ? (
+                        <select value={row.period_days}
+                          onChange={(e) => {
+                            const period_days = Number(e.target.value);
+                            setEditingPlan({
+                              ...row, period_days,
+                              duration_days: period_days
+                                ? period_days
+                                : (kindPlanType(row.kind) === 'time' ? (row.duration_days || 30) : 0),
+                            });
+                          }}
+                          className="px-2 py-1 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-black/30 text-sm">
+                          {PERIOD_OPTIONS.map((o) => (
+                            <option key={o.value} value={o.value}>{o.label}</option>
+                          ))}
+                        </select>
+                      ) : p.is_recurring ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600">
+                          <Repeat size={10} className="inline mr-1" />{p.period_label}
+                        </span>
+                      ) : (
+                        <span className="text-slate-400 text-xs">Davrsiz</span>
+                      )}
                     </td>
                     <td className="px-4 py-3">
                       {isEditing ? (

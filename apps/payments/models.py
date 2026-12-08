@@ -163,9 +163,11 @@ class Payment(models.Model):
 
         Paketdan foydalanuvchi uchun faol `UserLimit` yaratiladi. Paketda
         muddat (`duration_days`) ko'rsatilgan bo'lsa, o'sha kundan keyin
-        limit avtomatik kuchini yo'qotadi. Guruh uchun `auto_renew` qoidasi
-        mavjud bo'lsa, vaqt asosidagi limit avtomatik yangilanadigan qilib
-        belgilanadi. Barchasi yagona `services` kanali orqali bajariladi.
+        limit avtomatik kuchini yo'qotadi. Paket vaqt oralig'i bo'yicha
+        (`period_days > 0`) belgilangan bo'lsa — har davr boshida limit
+        avtomatik yangilanadi. Guruh uchun `auto_renew` qoidasi mavjud
+        bo'lsa ham yangilanish yoqiladi. Barchasi yagona `services` kanali
+        orqali bajariladi.
         """
         plan = self.limit_plan
         if plan is None:
@@ -176,12 +178,20 @@ class Payment(models.Model):
 
         group = plan.group
         renew = renew_config(group) or {}
-        auto_renew = bool(renew.get('auto_renew') and plan.duration_days)
-        period_days = renew.get('period_days') or plan.duration_days
+
+        if plan.period_days:
+            # Vaqt oralig'i bo'yicha paket: qaytalanuvchi davr.
+            auto_renew = True
+            period_days = plan.period_days
+            duration_days = plan.period_days
+        else:
+            duration_days = plan.duration_days
+            auto_renew = bool(renew.get('auto_renew') and plan.duration_days)
+            period_days = renew.get('period_days') or plan.duration_days
 
         return grant_user_limit(
             self.user, name=plan.name, quantity=plan.quantity,
-            plan_type=plan.plan_type, duration_days=plan.duration_days,
+            plan_type=plan.plan_type, duration_days=duration_days,
             auto_renew=auto_renew, period_days=period_days if auto_renew else 0,
             source='purchase', plan=plan, payment=self, notify_kind='purchased',
             note=f"To'lov #{self.pk} orqali sotib olindi",
@@ -363,6 +373,14 @@ class LimitPlan(models.Model):
       e'lon yuklashga ruxsat beradi (`quantity = 0` bo'lsa — muddat ichida
       cheksiz).
 
+    Ikkita limit mezoni qo'llab-quvvatlanadi:
+
+    - **E'lonlar soni bo'yicha** — `period_days = 0`: paket `quantity` ta
+      e'lon beradi (muddatsiz yoki `duration_days` kun amal qiladi).
+    - **Vaqt oralig'i bo'yicha** — `period_days > 0`: har bir davr
+      (kuniga=1, haftasiga=7, oyiga=30) boshida hisob nolga tushadi va
+      `quantity` ta amal qaytadan ruxsat etiladi (avtomatik yangilanadi).
+
     Guruh va limit turi mosligi: ustalar (`repairman`) va me'morlar
     (`architect`) — vaqt asosida (kunlik/oylik/yillik), qolgan guruhlar —
     e'lonlar soni asosida.
@@ -423,6 +441,13 @@ class LimitPlan(models.Model):
     duration_days = models.PositiveIntegerField(
         default=30, help_text="Amal qilish muddati (kun). 0 = muddatsiz",
     )
+    # Takrorlanuvchi davr (kun): 0 = bir martalik (davrsiz), >0 = har davr
+    # boshida hisob nolga tushadi (kuniga=1, haftasiga=7, oyiga=30). Shu
+    # orqali "vaqt oralig'i bo'yicha limit" mezoni belgilanadi.
+    period_days = models.PositiveIntegerField(
+        default=0,
+        help_text="Takrorlanuvchi davr (kun). 0 = davrsiz, 1 = kuniga, 7 = haftasiga, 30 = oyiga",
+    )
     price = models.DecimalField(
         max_digits=12, decimal_places=2, help_text="Paket narxi (so'm)",
     )
@@ -477,6 +502,27 @@ class LimitPlan(models.Model):
             months = self.duration_days // 30
             return f"{months} oy"
         return f"{self.duration_days} kun"
+
+    @property
+    def is_recurring(self):
+        """Limit vaqt oralig'i bo'yicha (takrorlanuvchi davr) belgilanganmi."""
+        return bool(self.period_days)
+
+    @property
+    def period_label(self):
+        """Davrni o'qishga qulay ko'rinishda qaytaradi (kuniga/haftasiga/oyiga)."""
+        if not self.period_days:
+            return 'Davrsiz'
+        if self.period_days == 1:
+            return 'Kuniga'
+        if self.period_days == 7:
+            return 'Haftasiga'
+        if self.period_days == 30:
+            return 'Oyiga'
+        if self.period_days % 30 == 0:
+            months = self.period_days // 30
+            return f"{months} oyda bir"
+        return f"{self.period_days} kunda bir"
 
     @classmethod
     def plans_for(cls, user):

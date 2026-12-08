@@ -218,6 +218,9 @@ def _serialize_plan(plan):
         'quantity': plan.quantity,
         'duration_days': plan.duration_days,
         'duration_label': plan.duration_label,
+        'period_days': plan.period_days,
+        'is_recurring': plan.is_recurring,
+        'period_label': plan.period_label,
         'price': str(plan.price),
     }
 
@@ -372,18 +375,25 @@ def grant_default_limit(user):
             kind = getattr(plan, 'kind', None) or 'any'
             if _open_limits_queryset(user, kind).exists():
                 continue
-            auto_renew = False
-            period_days = 0
-            if renew is not None:
-                auto_renew = bool(renew['auto_renew'])
-                period_days = renew['period_days']
-            if auto_renew and not period_days:
-                period_days = plan.duration_days
-            if not auto_renew:
+            if plan.is_recurring:
+                # Vaqt oralig'i bo'yicha (kuniga/haftasiga/oyiga) paket:
+                # davr boshida hisob nolga tushadi va avtomatik yangilanadi.
+                auto_renew = True
+                period_days = plan.period_days
+                expires_at = timezone.now() + datetime.timedelta(days=plan.period_days)
+            else:
+                auto_renew = False
                 period_days = 0
-            expires_at = None
-            if plan.duration_days:
-                expires_at = timezone.now() + datetime.timedelta(days=plan.duration_days)
+                if renew is not None:
+                    auto_renew = bool(renew['auto_renew'])
+                    period_days = renew['period_days']
+                if auto_renew and not period_days:
+                    period_days = plan.duration_days
+                if not auto_renew:
+                    period_days = 0
+                expires_at = None
+                if plan.duration_days:
+                    expires_at = timezone.now() + datetime.timedelta(days=plan.duration_days)
             limit = UserLimit.objects.create(
                 user=user, plan=plan, plan_type=plan.plan_type, name=plan.name,
                 quantity=plan.quantity, expires_at=expires_at, kind=kind,
@@ -394,12 +404,16 @@ def grant_default_limit(user):
                 limit=plan.quantity, remaining=limit.remaining or 0,
                 detail=f"Standart limit avtomatik berildi: «{plan.name}»",
             )
+            if plan.is_recurring:
+                when = f"har {plan.period_days} kunda yangilanadi"
+            elif plan.duration_days:
+                when = f"muddat: {plan.duration_days} kun"
+            else:
+                when = 'muddatsiz'
             _notify(
                 user, 'granted',
                 f"«{plan.name}» standart limiti berildi",
-                f"{plan.quantity or 'Cheksiz'} ta joy • muddat: "
-                + (f"{plan.duration_days} kun" if plan.duration_days else 'muddatsiz')
-                + (" • avtomatik yangilanadi" if auto_renew else ""),
+                f"{plan.quantity or 'Cheksiz'} ta joy • {when}",
                 severity='info', percent=0,
             )
             created = limit

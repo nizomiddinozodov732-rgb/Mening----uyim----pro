@@ -1106,6 +1106,9 @@ def _serialize_limit_plan(p):
         "quantity": p.quantity,
         "duration_days": p.duration_days,
         "duration_label": p.duration_label,
+        "period_days": p.period_days,
+        "is_recurring": p.is_recurring,
+        "period_label": p.period_label,
         "price": str(p.price),
         "is_active": p.is_active,
         "is_default": p.is_default,
@@ -1241,11 +1244,12 @@ class AdminLimitPlanView(APIView):
         try:
             quantity = int(request.data.get('quantity', 1))
             duration_days = int(request.data.get('duration_days', 0))
+            period_days = int(request.data.get('period_days', 0))
             sort_order = int(request.data.get('sort_order', 0))
         except (TypeError, ValueError):
-            return Response({"error": "Miqdor va muddat butun son bo'lishi kerak."}, status=400)
-        if quantity < 0 or duration_days < 0:
-            return Response({"error": "Miqdor va muddat manfiy bo'lmasligi kerak."}, status=400)
+            return Response({"error": "Miqdor, muddat va davr butun son bo'lishi kerak."}, status=400)
+        if quantity < 0 or duration_days < 0 or period_days < 0:
+            return Response({"error": "Miqdor, muddat va davr manfiy bo'lmasligi kerak."}, status=400)
 
         try:
             price = Decimal(str(request.data.get('price', '0')))
@@ -1254,8 +1258,14 @@ class AdminLimitPlanView(APIView):
         if price < 0:
             return Response({"error": "Narx manfiy bo'lmasligi kerak."}, status=400)
 
-        # Kontent turiga mos limit turi (xizmat — vaqt, qolganlar — son).
-        if kind != 'service':
+        # Limit mezoni:
+        #  - `period_days > 0` — vaqt oralig'i bo'yicha (kuniga/haftasiga/oyiga
+        #    N ta amal); davr uzunligi muddat sifatida ham ishlatiladi.
+        #  - `period_days == 0` va xizmat — vaqt asosida (muddatsiz emas).
+        #  - `period_days == 0` va qolganlar — e'lonlar soni bo'yicha (muddatsiz).
+        if period_days:
+            duration_days = period_days
+        elif kind != 'service':
             duration_days = 0
         elif duration_days < 1:
             return Response(
@@ -1265,7 +1275,7 @@ class AdminLimitPlanView(APIView):
 
         plan = LimitPlan.objects.create(
             group=group, kind=kind, name=name, quantity=quantity,
-            duration_days=duration_days, price=price,
+            duration_days=duration_days, period_days=period_days, price=price,
             is_active=bool(request.data.get('is_active', True)),
             is_default=bool(request.data.get('is_default', False)),
             sort_order=sort_order,
@@ -1313,6 +1323,13 @@ class AdminLimitPlanView(APIView):
                 return Response({"error": "Muddat butun son bo'lishi kerak."}, status=400)
             if plan.duration_days < 0:
                 return Response({"error": "Muddat manfiy bo'lmasligi kerak."}, status=400)
+        if 'period_days' in request.data:
+            try:
+                plan.period_days = int(request.data.get('period_days') or 0)
+            except (TypeError, ValueError):
+                return Response({"error": "Davr butun son bo'lishi kerak."}, status=400)
+            if plan.period_days < 0:
+                return Response({"error": "Davr manfiy bo'lmasligi kerak."}, status=400)
         if 'price' in request.data:
             try:
                 price = Decimal(str(request.data.get('price')))
@@ -1331,8 +1348,14 @@ class AdminLimitPlanView(APIView):
         if 'is_default' in request.data:
             plan.is_default = bool(request.data.get('is_default'))
 
-        # Kontent turiga mos limit turi (xizmat — vaqt, qolganlar — son).
-        if plan.kind != 'service':
+        # Limit mezoni:
+        #  - `period_days > 0` — vaqt oralig'i bo'yicha (kuniga/haftasiga/oyiga
+        #    N ta amal); davr uzunligi muddat sifatida ham ishlatiladi.
+        #  - `period_days == 0` va qolganlar — e'lonlar soni bo'yicha.
+        #  - `period_days == 0` va xizmat — vaqt asosida (muddat majburiy).
+        if plan.period_days:
+            plan.duration_days = plan.period_days
+        elif plan.kind != 'service':
             plan.duration_days = 0
         elif plan.duration_days < 1:
             return Response(
