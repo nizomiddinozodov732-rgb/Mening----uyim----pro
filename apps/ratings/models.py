@@ -19,3 +19,10 @@ class Rating(models.Model):
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
         self.target_user.update_rating()
+
+    def delete(self, *args, **kwargs):
+        # O'chirilgandan keyin ham nishon foydalanuvchining reyting agregatini yangilaymiz
+        target = self.target_user
+        result = super().delete(*args, **kwargs)
+        target.update_rating()
+        return result

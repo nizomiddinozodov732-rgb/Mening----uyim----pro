@@ -254,6 +254,10 @@ except (TypeError, ValueError):
 # REST Framework
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': (
+        # S-AUTH-1: access/refresh tokenlar HttpOnly cookie orqali ham beriladi.
+        # Cookie avval tekshiriladi, so'ng sarlavha (Authorization: Bearer) —
+        # shu tariqa eski API mijozlar va testlar ham ishlashda davom etadi.
+        'apps.accounts.authentication.CookieJWTAuthentication',
         'rest_framework_simplejwt.authentication.JWTAuthentication',
     ),
     # Throttling ham XFF'ni faqat shu sondagi proksilar orqasida hisobga oladi.
@@ -285,8 +289,16 @@ REST_FRAMEWORK = {
         'register': '10/hour',
         'password_change': '10/hour',
         'ai_chat': '60/hour',
+        # E'lonni AI orqali soxtalik bo'yicha tahlil qilish (admin).
+        'ai_analyze': '120/hour',
         # To'lov/limit paketi yaratish (subscribe, pay-listing, buy-plan).
         'payment_create': '20/hour',
+        # SMS to'lov webhook'i (SMS-shlyuz orqali keladi) — replay/spam himoyasi.
+        'sms_webhook': '120/min',
+        # Payme merchant API — to'lov tizimi serverlari uchun.
+        'payme': '300/min',
+        # Access tokenni yangilash (cookie asosida).
+        'token_refresh': '60/min',
     },
 }
 
@@ -308,6 +320,21 @@ SIMPLE_JWT = {
     'USER_ID_CLAIM': 'user_id',
     'TOKEN_TYPE_CLAIM': 'token_type',
 }
+
+# ── JWT cookie sozlamalari (HttpOnly) ──────────────────────
+# S-AUTH-1: localstorage o'rniga tokenlar HttpOnly cookie'da saqlanadi —
+# XSS orqali o'g'irlanishning oldini oladi. SameSite=Lax cross-site POST
+# so'rovlarida cookie yuborilishini bloklaydi (CSRF himoyasi). Turli
+# domenlarda joylashganda `JWT_COOKIE_SAMESITE=None` + `JWT_COOKIE_SECURE=true`
+# o'rnating.
+JWT_ACCESS_COOKIE = os.environ.get('JWT_ACCESS_COOKIE', 'hs_access')
+JWT_REFRESH_COOKIE = os.environ.get('JWT_REFRESH_COOKIE', 'hs_refresh')
+JWT_COOKIE_SECURE = os.environ.get('JWT_COOKIE_SECURE', 'false').lower() == 'true'
+JWT_COOKIE_SAMESITE = os.environ.get('JWT_COOKIE_SAMESITE', 'Lax')
+JWT_ACCESS_COOKIE_MAX_AGE = int(os.environ.get('JWT_ACCESS_COOKIE_MAX_AGE', str(60 * 30)))
+JWT_REFRESH_COOKIE_MAX_AGE = int(
+    os.environ.get('JWT_REFRESH_COOKIE_MAX_AGE', str(60 * 60 * 24 * 7))
+)
 
 # ── Kesh (caching) ─────────────────────────────────────────
 # Bosh sahifa statistikasi kabi kam o'zgaradigan ma'lumotlar uchun.
@@ -374,8 +401,41 @@ except (TypeError, ValueError):
     AI_TEMPERATURE = 0.6
 # Suhbat tarixidan AI'ga yuboriladigan maksimal xabarlar soni (token nazorati).
 AI_MAX_HISTORY = 12
+# AI javoblarini keshlash muddati (sekund). Bir xil savol qayta so'ralsa —
+# AI'ga murojaat qilinmaydi (tezlikni oshiradi, kreditni tejaydi).
+# 0 yoki manfiy bo'lsa kesh o'chiriladi.
+try:
+    AI_CACHE_TTL = int(os.environ.get('AI_CACHE_TTL', '3600'))
+except (TypeError, ValueError):
+    AI_CACHE_TTL = 3600
 # Kalit mavjudligiga qarab AI yoqilgan/o'chirilganini aniqlaymiz.
 AI_ENABLED = bool(AI_API_KEY)
+
+# ── AI bilim bazasi (knowledge base) va vektor (embedding) qidiruv ──
+# Bilim bazasi yoqilgan/o'chirilgan. O'chirilganda AI javobi oddiy
+# system prompt bilan qaytariladi (mavjud xatti-harakat saqlanadi).
+AI_KB_ENABLED = os.environ.get('AI_KB_ENABLED', 'True').lower() in ('true', '1', 'yes')
+# Javobga qo'shiladigan eng mos bilim bo'laklari soni.
+try:
+    AI_KB_TOP_K = int(os.environ.get('AI_KB_TOP_K', '4'))
+except (TypeError, ValueError):
+    AI_KB_TOP_K = 4
+# Bilim bazasi indeksi (vektorlar) keshining muddati (sekund).
+try:
+    AI_KB_INDEX_TTL = int(os.environ.get('AI_KB_INDEX_TTL', '300'))
+except (TypeError, ValueError):
+    AI_KB_INDEX_TTL = 300
+# Embedding modeli (OpenAI-mos `/embeddings`). Bo'sh bo'lsa — tashqi
+# kalit/limit talab qilmaydigan mahalliy (offline) hashing-embedding
+# ishlatiladi va AI_EMBEDDING_BASE e'tiborga olinmaydi.
+AI_EMBEDDING_MODEL = os.environ.get('AI_EMBEDDING_MODEL', '').strip()
+# Embedding endpoint bazaviy manzili. Bo'sh bo'lsa AI_API_BASE ishlatiladi.
+AI_EMBEDDING_BASE = os.environ.get('AI_EMBEDDING_BASE', '').strip().rstrip('/')
+# Mahalliy embedding vektor o'lchami (dimension).
+try:
+    AI_EMBEDDING_DIM = int(os.environ.get('AI_EMBEDDING_DIM', '512'))
+except (TypeError, ValueError):
+    AI_EMBEDDING_DIM = 512
 
 # Internationalization
 LANGUAGE_CODE = 'uz'

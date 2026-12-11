@@ -868,24 +868,32 @@ def enforce_quota(user, kind, amount=1):
             'limit_id': limit.id, 'kind': kind,
         }
 
-    # 3) Joy yetarli — bitta atomik amalda kamaytiramiz.
+    # 3) Joy yetarli ko'rinsa ham, shartli atomik UPDATE bilan himoyalanamiz:
+    #    `used__lte=F('quantity') - amount` shartini bir vaqtda qo'llab, race
+    #    condition (TOCTOU) natijasida limitdan oshib ketishning oldini olamiz.
     if limit.remaining >= amount:
         with transaction.atomic():
             UserLimit = limit.__class__
-            UserLimit.objects.filter(pk=limit.pk).update(used=F('used') + amount)
+            updated = UserLimit.objects.filter(
+                pk=limit.pk, used__lte=F('quantity') - amount,
+            ).update(used=F('used') + amount)
+        if updated:
+            limit.refresh_from_db(fields=['used'])
+            QuotaLog.objects.create(
+                user=user, kind=kind, action='allowed', used=limit.used,
+                limit=limit.quantity, remaining=limit.remaining or 0,
+            )
+            _notify_after_consume(user, limit)
+            logger.info("quota allowed: user=%s kind=%s used=%s limit=%s",
+                        getattr(user, 'id', None), kind, limit.used, limit.quantity)
+            return {
+                'allowed': True, 'unlimited': False, 'used': limit.used,
+                'limit': limit.quantity, 'remaining': limit.remaining,
+                'limit_id': limit.id, 'kind': kind,
+            }
+        # `updated == 0` — parallel so'rov joyni allaqachon egallab bo'lgan,
+        # shuning uchun eng so'nggi holatni olib, "joy yetmaydi" yo'liga o'tamiz.
         limit.refresh_from_db(fields=['used'])
-        QuotaLog.objects.create(
-            user=user, kind=kind, action='allowed', used=limit.used,
-            limit=limit.quantity, remaining=limit.remaining or 0,
-        )
-        _notify_after_consume(user, limit)
-        logger.info("quota allowed: user=%s kind=%s used=%s limit=%s",
-                    getattr(user, 'id', None), kind, limit.used, limit.quantity)
-        return {
-            'allowed': True, 'unlimited': False, 'used': limit.used,
-            'limit': limit.quantity, 'remaining': limit.remaining,
-            'limit_id': limit.id, 'kind': kind,
-        }
 
     # 4) Joy yetmaydi — to'lov talab qilinadi.
     missing = amount - limit.remaining

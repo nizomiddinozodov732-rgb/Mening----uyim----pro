@@ -1,7 +1,9 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
+from rest_framework.throttling import ScopedRateThrottle
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.utils import timezone
 from django.db.models import Sum, Count, Q, Avg, F
 from apps.properties.models import Property
@@ -19,9 +21,13 @@ from apps.accounts.middleware import (
     get_client_ip, invalidate_blocked_ips_cache, log_security_event,
 )
 from datetime import timedelta
+import hashlib
 import random
 import secrets
 import string
+import ipaddress
+import socket
+from urllib.parse import urlparse
 
 User = get_user_model()
 
@@ -217,6 +223,74 @@ class CommandCenterView(APIView):
         })
 
 
+def _file_digest(field):
+    """Fayl kontentining SHA1 xeshini hisoblaydi. Fayl mavjud bo'lmasa — None."""
+    if not field:
+        return None
+    try:
+        field.open('rb')
+    except (FileNotFoundError, ValueError, OSError):
+        return None
+    try:
+        digest = hashlib.sha1()
+        for chunk in iter(lambda: field.read(65536), b''):
+            digest.update(chunk)
+        return digest.hexdigest()
+    except OSError:
+        return None
+    finally:
+        try:
+            field.close()
+        except Exception:
+            pass
+
+
+def _detect_duplicate_images(limit=300):
+    """Turli e'lonlarda bir xil (bir xil kontentli) rasmlarni topadi.
+
+    Natija qisqa muddatga keshlanadi — rasm fayllarini har so'rovda qayta
+    o'qib chiqmaslik uchun."""
+    cache_key = 'ai:dup_images:v1'
+    cached = cache.get(cache_key)
+    if cached is not None:
+        return cached
+
+    from apps.properties.models import PropertyImage
+    images = (
+        PropertyImage.objects
+        .select_related('property', 'property__owner')
+        .order_by('-id')[:limit]
+    )
+
+    groups = {}
+    for img in images:
+        digest = _file_digest(img.image)
+        if not digest:
+            continue
+        groups.setdefault(digest, []).append(img)
+
+    result = []
+    for digest, items in groups.items():
+        property_ids = {item.property_id for item in items}
+        if len(property_ids) < 2:
+            continue
+        result.append({
+            'hash': digest[:12],
+            'count': len(property_ids),
+            'properties': [
+                {
+                    'id': item.property_id,
+                    'title': item.property.title,
+                    'owner': item.property.owner.get_full_name() if item.property.owner else '',
+                }
+                for item in items[:10]
+            ],
+        })
+    result = sorted(result, key=lambda g: g['count'], reverse=True)[:20]
+    cache.set(cache_key, result, 600)
+    return result
+
+
 class AIMonitoringView(APIView):
     permission_classes = [IsSuperAdminOnly]
 
@@ -240,13 +314,77 @@ class AIMonitoringView(APIView):
             unusual = Property.objects.none()
         unusual_list = [{"id": p.id, "title": p.title, "price": str(p.price), "avg": str(round(avg_price)), "owner": p.owner.get_full_name()} for p in unusual]
 
+        duplicate_list = _detect_duplicate_images()
+
         return Response({
             "fake_listings": fake_list, "fake_count": len(fake_list),
             "suspicious_users": sus_list, "suspicious_count": len(sus_list),
             "unusual_prices": unusual_list, "unusual_count": len(unusual_list),
-            "duplicate_images": [], "duplicate_count": 0,
-            "total_alerts": len(fake_list) + len(sus_list) + len(unusual_list),
+            "duplicate_images": duplicate_list, "duplicate_count": len(duplicate_list),
+            "total_alerts": len(fake_list) + len(sus_list) + len(unusual_list) + len(duplicate_list),
         })
+
+
+class AIMonitoringAnalyzeView(APIView):
+    """Bitta e'lonni AI orqali soxtalik belgilari bo'yicha baholaydi — super admin."""
+    permission_classes = [IsSuperAdminOnly]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'ai_analyze'
+
+    def post(self, request):
+        from apps.ai import services as ai_services
+
+        property_id = request.data.get('property_id')
+        if not property_id:
+            return Response({'error': "property_id majburiy."}, status=status.HTTP_400_BAD_REQUEST)
+
+        prop = (
+            Property.objects
+            .select_related('owner')
+            .prefetch_related('images')
+            .filter(pk=property_id)
+            .first()
+        )
+        if not prop:
+            return Response({'error': "E'lon topilmadi."}, status=status.HTTP_404_NOT_FOUND)
+
+        if not ai_services.is_configured():
+            return Response(
+                {'error': "AI xizmati sozlanmagan.", 'code': 'ai_not_configured'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        owner = prop.owner
+        owner_listings = Property.objects.filter(owner=owner).count() if owner else 0
+        details = {
+            'title': prop.title,
+            'property_type': prop.get_property_type_display(),
+            'price': str(prop.price),
+            'location': prop.location,
+            'area': prop.area,
+            'rooms': prop.bedrooms,
+            'description': (prop.description or '')[:1500],
+            'images_count': prop.images.count(),
+            'has_video': bool(prop.video_url or prop.video_file),
+            'status': prop.status,
+            'created_at': prop.created_at.strftime('%Y-%m-%d') if prop.created_at else '',
+            'owner': {
+                'name': owner.get_full_name() if owner else '',
+                'is_verified': bool(getattr(owner, 'is_verified', False)),
+                'account_age_days': (timezone.now() - owner.date_joined).days if owner else None,
+                'listings_count': owner_listings,
+            },
+        }
+
+        try:
+            result = ai_services.analyze_listing(details)
+        except ai_services.AIError as exc:
+            return Response(
+                {'error': str(exc), 'code': 'ai_error'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        return Response({'property_id': prop.id, 'title': prop.title, **result})
 
 
 class RevenueCenterView(APIView):
@@ -1045,6 +1183,47 @@ class AIApiConfigView(APIView):
                 return corrected, True
         return raw_url.rstrip('/'), False
 
+    @staticmethod
+    def _is_safe_ai_base_url(url):
+        """SSRF himoyasi: ichki tarmoq va maxsus manzillarni rad etadi."""
+        try:
+            parsed = urlparse(url)
+        except ValueError:
+            return False
+        # Faqat http/https ruxsat etiladi
+        if parsed.scheme not in ('http', 'https'):
+            return False
+        host = parsed.hostname
+        if not host:
+            return False
+
+        def _blocked(ip_str):
+            try:
+                ip = ipaddress.ip_address(ip_str)
+            except ValueError:
+                return False
+            return (
+                ip.is_private or ip.is_loopback or ip.is_link_local
+                or ip.is_reserved or ip.is_multicast or ip.is_unspecified
+            )
+
+        # Host to'g'ridan-to'g'ri IP bo'lsa — darhol tekshiramiz
+        try:
+            ipaddress.ip_address(host)
+            return not _blocked(host)
+        except ValueError:
+            pass
+
+        # Hostname bo'lsa — DNS orqali olingan barcha IP'larni tekshiramiz
+        try:
+            infos = socket.getaddrinfo(host, None)
+        except socket.gaierror:
+            return False
+        for info in infos:
+            if _blocked(info[4][0]):
+                return False
+        return True
+
     def put(self, request):
         from .models import AIApiConfig
         config = AIApiConfig.get_config()
@@ -1065,6 +1244,12 @@ class AIApiConfigView(APIView):
             if base_url and not (base_url.startswith('https://') or base_url.startswith('http://')):
                 return Response(
                     {"error": "API server manzili http:// yoki https:// bilan boshlanishi kerak"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            # SSRF himoyasi: ichki tarmoq yoki metadata manzillarini rad etamiz
+            if base_url and not self._is_safe_ai_base_url(base_url):
+                return Response(
+                    {"error": "API server manzili xavfsiz emas (ichki tarmoq yoki maxsus manzillar taqiqlangan)"},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             # Noto'g'ri URL'ni avtomatik tuzatish

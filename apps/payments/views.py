@@ -1,9 +1,12 @@
+import hashlib
 import hmac
 import json
 import logging
 import uuid
 from decimal import Decimal, InvalidOperation
 
+from django.conf import settings
+from django.core.cache import cache
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
@@ -12,6 +15,7 @@ from rest_framework import viewsets, permissions
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from . import payme, sms
@@ -44,6 +48,13 @@ class PaymentViewSet(viewsets.ReadOnlyModelViewSet):
     @action(detail=False, methods=['post'])
     def demo_pay(self, request):
         """Simulates Payme/Click/Uzum/Card checkout process in sandbox"""
+        # Faqat dev rejimida ishlaydi — productionda soxta to'lovni bloklaymiz.
+        if not settings.DEBUG:
+            return Response(
+                {'error': 'Bu endpoint faqat dev rejimida ishlaydi'},
+                status=404,
+            )
+
         amount = request.data.get('amount')
         method = request.data.get('method')
         property_id = request.data.get('property_id')
@@ -495,7 +506,8 @@ class PaymeMerchantView(APIView):
 
     authentication_classes = []
     permission_classes = [permissions.AllowAny]
-    throttle_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'payme'
 
     def post(self, request):
         if not payme.check_auth(request):
@@ -536,15 +548,14 @@ class SmsWebhookView(APIView):
 
     authentication_classes = []
     permission_classes = [permissions.AllowAny]
-    throttle_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'sms_webhook'
 
     def post(self, request):
         settings_obj = PaymentSettings.get_settings()
-        token = (
-            request.headers.get('X-SMS-Token')
-            or request.query_params.get('token')
-            or ''
-        )
+        # Tokenni faqat sarlavha orqali qabul qilamiz — query parametr
+        # tokenlar loglarga tushib qolishi mumkin, shu sabab qo'llanmaydi.
+        token = request.headers.get('X-SMS-Token') or ''
         if not settings_obj.sms_token or not hmac.compare_digest(token, settings_obj.sms_token):
             return JsonResponse({'error': 'Invalid token'}, status=403)
 
@@ -560,6 +571,12 @@ class SmsWebhookView(APIView):
 
         if not text.strip():
             return JsonResponse({'error': "SMS matni bo'sh"}, status=400)
+
+        # Replay himoyasi: bir xil SMS matni qisqa muddat ichida takror yuborilsa,
+        # qayta ishlanmaydi. `cache.add` atomik — True qaytarsa birinchi marta.
+        text_hash = hashlib.sha256(text.encode('utf-8')).hexdigest()
+        if not cache.add(f'sms-dedup:{text_hash}', True, timeout=600):
+            return JsonResponse({'status': 'duplicate'})
 
         if not settings_obj.sms_auto_confirm:
             # Avtomatik tasdiq o'chirilgan — SMS faqat jurnalga yoziladi.

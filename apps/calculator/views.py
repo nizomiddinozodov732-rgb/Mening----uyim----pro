@@ -19,6 +19,14 @@ class ConstructionCalculatorView(APIView):
         except (TypeError, ValueError):
             return Response({'error': 'Noto\'g\'ri ma\'lumotlar kiritildi!'}, status=400)
 
+        # Chegara tekshiruvi: haddan tashqari katta/kichik qiymatlar rad etiladi.
+        if not 1 <= size <= 100000:
+            return Response({'error': 'Maydon (size) 1 dan 100000 m² gacha bo\'lishi kerak!'}, status=400)
+        if not 1 <= floors <= 200:
+            return Response({'error': 'Qavatlar soni (floors) 1 dan 200 gacha bo\'lishi kerak!'}, status=400)
+        if not 1 <= rooms <= 1000:
+            return Response({'error': 'Xonalar soni (rooms) 1 dan 1000 gacha bo\'lishi kerak!'}, status=400)
+
         # Base rate per sq meter (in Uzbek sums)
         if calc_type == 'construction':
             base_rate = 3500000  # 3.5M UZS per sq meter base

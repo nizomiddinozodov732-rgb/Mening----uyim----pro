@@ -11,7 +11,7 @@ from .views import (
     AdminLimitRuleView, AdminQuotaReportView,
 )
 from .views_extra import (
-    CommandCenterView, AIMonitoringView, RegionStatsView,
+    CommandCenterView, AIMonitoringView, AIMonitoringAnalyzeView, RegionStatsView,
     BusinessAnalyticsView, VerifiedCenterView,
     MarketingCenterView, MassNotificationView, AuditLogView,
     ConstructionProjectsView, SecurityCenterView, BlockIPView,
@@ -52,6 +52,7 @@ urlpatterns = [
     # New Super Admin endpoints
     path('command-center/', CommandCenterView.as_view(), name='command_center'),
     path('ai-monitoring/', AIMonitoringView.as_view(), name='ai_monitoring'),
+    path('ai-analyze/', AIMonitoringAnalyzeView.as_view(), name='ai_analyze'),
     path('region-stats/', RegionStatsView.as_view(), name='region_stats'),
     path('business-analytics/', BusinessAnalyticsView.as_view(), name='business_analytics'),
     path('revenue-center/', RevenueCenterView.as_view(), name='revenue_center'),

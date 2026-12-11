@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 import { useStore, api } from '@/store/useStore';
 
 export default function ClientSessionWrapper({ children }: { children: React.ReactNode }) {
-  const { setToken, setUser, logout, user } = useStore();
+  const { setUser, logout, user } = useStore();
   const fetched = useRef(false);
 
   useEffect(() => {
@@ -12,10 +12,9 @@ export default function ClientSessionWrapper({ children }: { children: React.Rea
     if (fetched.current || user) return;
     fetched.current = true;
 
-    const token = typeof window !== 'undefined' ? localStorage.getItem('access_token') : null;
-    if (!token) return;
-
-    setToken(token);
+    // S-AUTH-1: autentifikatsiya HttpOnly cookie orqali — token
+    // localStorage'da saqlanmaydi. Shu sababli har doim profilni so'raymiz;
+    // cookie bo'lsa server foydalanuvchini qaytaradi, aks holda logout.
     api.get('/auth/profile/')
       .then(res => setUser(res.data))
       .catch(() => logout());

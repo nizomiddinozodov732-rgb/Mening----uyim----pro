@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { useStore } from '@/store/useStore';
-import { askAI } from '@/lib/ai';
+import { askAIStream } from '@/lib/ai';
 import {
   Bot, Send, RotateCcw, Sparkles, User, Loader2, Copy, Check,
   TrendingUp, Users, Building2, AlertTriangle, Brain,
@@ -52,11 +52,29 @@ const QUICK = [
   { icon: MessageSquare, text: 'Marketing g\'oyalari' },
 ];
 
+// XSS dan himoya: matnni HTML maxsus belgilaridan tozalash
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+// Avval butun matn escape qilinadi, so'ng markdown almashtirishlar xavfsiz bajariladi
 function renderMarkdown(text: string) {
-  return text
+  return escapeHtml(text)
     .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
     .replace(/\*(.+?)\*/g, '<em>$1</em>')
-    .replace(/\[(.+?)\]\((.+?)\)/g, '<a href="$2" class="text-blue-400 underline">$1</a>')
+    .replace(/\[(.+?)\]\((.+?)\)/g, (_match, label: string, url: string) => {
+      // faqat http:, https: yoki ichki (/) manzillarga ruxsat beramiz
+      if (/^(https?:|\/)/i.test(url)) {
+        return `<a href="${url}" class="text-blue-400 underline">${label}</a>`;
+      }
+      // xavfli sxema (masalan javascript:, data:) — havola qilmaymiz, oddiy matn qoldiramiz
+      return label;
+    })
     .replace(/\n/g, '<br/>');
 }
 
@@ -85,16 +103,30 @@ export default function AdminAIPage() {
     setInput('');
     const userMsg: Message = { id: uid(), role: 'user', content: msg, time: now() };
     const history = [...messages, userMsg];
-    setMessages(history);
+    const assistantId = uid();
+    // Bo'sh javob joyi — streaming bo'laklari shu joyga to'planadi.
+    setMessages([...history, { id: assistantId, role: 'assistant', content: '', time: now() }]);
     setTyping(true);
 
-    // Avval backend AI'dan javob so'raymiz; bo'lmasa tayyor javobga qaytamiz.
-    const aiReply = await askAI(
+    const appendDelta = (chunk: string) => {
+      setMessages(prev => prev.map(m =>
+        m.id === assistantId ? { ...m, content: m.content + chunk } : m,
+      ));
+    };
+
+    // Avval backend AI'dan streaming javob so'raymiz; bo'lmasa tayyor javobga qaytamiz.
+    const streamed = await askAIStream(
       history.map(m => ({ role: m.role, content: m.content })),
       'admin',
+      { onDelta: appendDelta },
     );
-    const reply = aiReply ?? getAdminResponse(msg);
-    setMessages(p => [...p, { id: uid(), role: 'assistant', content: reply, time: now() }]);
+
+    if (streamed === null) {
+      const reply = getAdminResponse(msg);
+      setMessages(prev => prev.map(m =>
+        m.id === assistantId ? { ...m, content: reply } : m,
+      ));
+    }
     setTyping(false);
   };
 
@@ -181,14 +213,22 @@ export default function AdminAIPage() {
                     : <User size={15} className="text-slate-500 dark:text-slate-400" />}
                 </div>
                 <div className={`group flex flex-col gap-1 max-w-[80%] ${m.role === 'user' ? 'items-end' : ''}`}>
-                  <div className={`px-4 py-3 rounded-2xl text-sm leading-relaxed ${
-                    m.role === 'user'
-                      ? 'bg-violet-600 text-white rounded-tr-sm'
-                      : 'bg-slate-50 dark:bg-white/5 text-slate-700 dark:text-slate-300 border border-slate-100 dark:border-white/5 rounded-tl-sm'
-                  }`} dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />
+                  {m.content === '' ? (
+                    <div className="px-4 py-3 bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5 rounded-2xl rounded-tl-sm flex items-center gap-1.5">
+                      {[0,1,2].map(i => (
+                        <span key={i} className="w-2 h-2 bg-slate-400 rounded-full animate-bounce" style={{ animationDelay: `${i*0.15}s` }} />
+                      ))}
+                    </div>
+                  ) : (
+                    <div className={`px-4 py-3 rounded-2xl text-sm leading-relaxed ${
+                      m.role === 'user'
+                        ? 'bg-violet-600 text-white rounded-tr-sm'
+                        : 'bg-slate-50 dark:bg-white/5 text-slate-700 dark:text-slate-300 border border-slate-100 dark:border-white/5 rounded-tl-sm'
+                    }`} dangerouslySetInnerHTML={{ __html: renderMarkdown(m.content) }} />
+                  )}
                   <div className="flex items-center gap-2 px-1">
                     <span className="text-[10px] text-slate-400">{m.time}</span>
-                    {m.role === 'assistant' && (
+                    {m.role === 'assistant' && m.content !== '' && (
                       <button onClick={() => copy(m.id, m.content)}
                         className="opacity-0 group-hover:opacity-100 transition-opacity text-slate-400 hover:text-slate-600">
                         {copied === m.id ? <Check size={10} className="text-emerald-500" /> : <Copy size={10} />}
@@ -198,18 +238,6 @@ export default function AdminAIPage() {
                 </div>
               </div>
             ))}
-            {typing && (
-              <div className="flex gap-3">
-                <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-violet-500 to-indigo-600 flex items-center justify-center shrink-0">
-                  <Bot size={15} className="text-white" />
-                </div>
-                <div className="px-4 py-3 bg-slate-50 dark:bg-white/5 border border-slate-100 dark:border-white/5 rounded-2xl rounded-tl-sm flex items-center gap-1.5">
-                  {[0,1,2].map(i => (
-                    <span key={i} className="w-2 h-2 bg-slate-400 rounded-full animate-bounce" style={{ animationDelay: `${i*0.15}s` }} />
-                  ))}
-                </div>
-              </div>
-            )}
             <div ref={bottomRef} />
           </div>
 

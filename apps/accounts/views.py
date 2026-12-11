@@ -5,6 +5,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.throttling import ScopedRateThrottle, UserRateThrottle
 from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.serializers import TokenRefreshSerializer
+from django.conf import settings
 from django.contrib.auth import get_user_model, authenticate
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
@@ -20,6 +22,36 @@ from .permissions import IsAdmin, IsSuperAdmin
 
 User = get_user_model()
 logger = logging.getLogger(__name__)
+
+
+# ── JWT cookie yordamchilari ───────────────────────────────
+# S-AUTH-1: tokenlar HttpOnly cookie'ga yoziladi (localStorage emas).
+def set_auth_cookies(response, access=None, refresh=None):
+    """Javobga access/refresh tokenni HttpOnly cookie sifatida o'rnatadi."""
+    if access:
+        response.set_cookie(
+            settings.JWT_ACCESS_COOKIE, access,
+            max_age=settings.JWT_ACCESS_COOKIE_MAX_AGE,
+            httponly=True,
+            secure=settings.JWT_COOKIE_SECURE,
+            samesite=settings.JWT_COOKIE_SAMESITE,
+            path='/',
+        )
+    if refresh:
+        response.set_cookie(
+            settings.JWT_REFRESH_COOKIE, refresh,
+            max_age=settings.JWT_REFRESH_COOKIE_MAX_AGE,
+            httponly=True,
+            secure=settings.JWT_COOKIE_SECURE,
+            samesite=settings.JWT_COOKIE_SAMESITE,
+            path='/',
+        )
+
+
+def clear_auth_cookies(response):
+    """Auth cookie'larni o'chiradi (logout)."""
+    response.delete_cookie(settings.JWT_ACCESS_COOKIE, path='/')
+    response.delete_cookie(settings.JWT_REFRESH_COOKIE, path='/')
 
 
 class LoginView(APIView):
@@ -89,10 +121,14 @@ class LoginView(APIView):
                 logger.exception("Standart limit berishda xatolik (user=%s)", user.pk)
 
         refresh = RefreshToken.for_user(user)
-        return Response({
-            'access':  str(refresh.access_token),
+        access = str(refresh.access_token)
+        response = Response({
+            'access':  access,
             'refresh': str(refresh),
         })
+        # S-AUTH-1: tokenlarni HttpOnly cookie'ga ham yozamiz (frontend uchun).
+        set_auth_cookies(response, access=access, refresh=str(refresh))
+        return response
 
 
 class RegisterView(generics.CreateAPIView):
@@ -106,13 +142,59 @@ class RegisterView(generics.CreateAPIView):
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
         refresh = RefreshToken.for_user(user)
-        return Response({
+        access = str(refresh.access_token)
+        response = Response({
             'user': OwnUserSerializer(user).data,
             'tokens': {
                 'refresh': str(refresh),
-                'access': str(refresh.access_token),
+                'access': access,
             }
         }, status=status.HTTP_201_CREATED)
+        # S-AUTH-1: tokenlarni HttpOnly cookie'ga ham yozamiz (frontend uchun).
+        set_auth_cookies(response, access=access, refresh=str(refresh))
+        return response
+
+
+class LogoutView(APIView):
+    """Auth cookie'larni o'chiradi va refresh tokenni blacklist'ga qo'shadi."""
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        refresh = request.COOKIES.get(settings.JWT_REFRESH_COOKIE) or request.data.get('refresh')
+        if refresh:
+            try:
+                RefreshToken(refresh).blacklist()
+            except Exception:
+                # Yaroqsiz/eskirgan token — logout'ni to'xtatmaymiz.
+                pass
+        response = Response({'message': 'Tizimdan chiqdingiz'})
+        clear_auth_cookies(response)
+        return response
+
+
+class CookieTokenRefreshView(APIView):
+    """Access tokenni cookie'dagi refresh token orqali yangilaydi.
+
+    S-AUTH-1: `SimpleJWT` standart `TokenRefreshView` refresh tokenni faqat
+    so'rov tanasidan o'qiydi — frontendda token `localStorage`da saqlanmagani
+    sababli refresh tokenni cookie'dan o'qiymiz va yangi tokenni yana
+    HttpOnly cookie'ga yozamiz.
+    """
+    permission_classes = [permissions.AllowAny]
+    throttle_scope = 'token_refresh'
+
+    def post(self, request):
+        refresh = request.data.get('refresh') or request.COOKIES.get(settings.JWT_REFRESH_COOKIE)
+        if not refresh:
+            return Response({'detail': "Refresh token topilmadi"}, status=status.HTTP_401_UNAUTHORIZED)
+
+        serializer = TokenRefreshSerializer(data={'refresh': refresh})
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        response = Response(data)
+        set_auth_cookies(response, access=data.get('access'), refresh=data.get('refresh'))
+        return response
 
 
 class ProfileView(generics.RetrieveUpdateAPIView):
@@ -260,6 +342,12 @@ class SuperAdminManageAdminView(APIView):
             elif action == 'activate':
                 user.is_active = True
                 user.save()
+            else:
+                # Noma'lum/noto'g'ri action — aniq xato qaytaramiz.
+                return Response(
+                    {'error': "Noto'g'ri amal (action)"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             return Response(AdminUserSerializer(user).data)
         except User.DoesNotExist:
             return Response({'error': 'Foydalanuvchi topilmadi'}, status=404)

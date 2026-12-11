@@ -50,28 +50,26 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   }, []);
 
   useEffect(() => {
-    if (mounted) {
-      const token = localStorage.getItem('access_token');
-      if (!token) {
-        router.push('/login');
-      } else if (!user) {
-        api.get('/auth/profile/')
-          .then((res) => {
-            setUser(res.data);
-            const canAccess = Boolean(res.data.is_admin || res.data.is_super_admin || res.data.is_staff || res.data.is_superuser);
-            if (!canAccess) {
-              router.push('/');
-            }
-          })
-          .catch(() => {
-            logout();
-            router.push('/login');
-          });
-      } else {
-        const canAccess = Boolean(user.is_admin || user.is_super_admin || (user as any).is_staff || (user as any).is_superuser);
-        if (!canAccess) {
-          router.push('/');
-        }
+    if (!mounted) return;
+    if (!user) {
+      // S-AUTH-1: token localStorage'da saqlanmaydi — cookie orqali
+      // profilni so'raymiz; muvaffaqiyatsiz bo'lsa login sahifasiga.
+      api.get('/auth/profile/')
+        .then((res) => {
+          setUser(res.data);
+          const canAccess = Boolean(res.data.is_admin || res.data.is_super_admin || res.data.is_staff || res.data.is_superuser);
+          if (!canAccess) {
+            router.push('/');
+          }
+        })
+        .catch(() => {
+          logout();
+          router.push('/login');
+        });
+    } else {
+      const canAccess = Boolean(user.is_admin || user.is_super_admin || (user as any).is_staff || (user as any).is_superuser);
+      if (!canAccess) {
+        router.push('/');
       }
     }
   }, [user, router, mounted, setUser, logout]);

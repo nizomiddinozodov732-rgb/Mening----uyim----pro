@@ -7,11 +7,14 @@ const eslintConfig = defineConfig([
   ...nextTs,
   {
     rules: {
-      "@typescript-eslint/no-explicit-any": "off",
-      "@typescript-eslint/no-unused-vars": "off",
-      "react/no-unescaped-entities": "off",
-      "react-hooks/exhaustive-deps": "off",
-      "react-hooks/set-state-in-effect": "off"
+      // S-QA-1: qoidalar to'liq o'chirilgan edi — endi ogohlantirish (warn)
+      // darajasida yoqiladi. Build xato bilan to'xtamaydi, lekin muammoli
+      // joylar ko'rinadi va bosqichma-bosqich tuzatiladi.
+      "@typescript-eslint/no-explicit-any": "warn",
+      "@typescript-eslint/no-unused-vars": "warn",
+      "react/no-unescaped-entities": "warn",
+      "react-hooks/exhaustive-deps": "warn",
+      "react-hooks/set-state-in-effect": "warn"
     }
   },
   // Override default ignores of eslint-config-next.

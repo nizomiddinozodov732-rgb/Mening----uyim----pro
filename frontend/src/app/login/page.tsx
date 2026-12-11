@@ -8,7 +8,7 @@ import { LogIn, Sparkles, AlertCircle, Eye, EyeOff } from 'lucide-react';
 
 export default function Login() {
   const router = useRouter();
-  const { setToken, setUser } = useStore();
+  const { setUser } = useStore();
   const [credential, setCredential] = useState('');
   const [password,   setPassword]   = useState('');
   const [showPass,   setShowPass]   = useState(false);
@@ -22,13 +22,12 @@ export default function Login() {
     try {
       // username yoki email — ikkalasini ham username fieldga yuborish
       // (backend email bilan ham qabul qilishi uchun keyinroq handle qilish mumkin)
-      const loginRes = await api.post('/auth/login/', {
+      // S-AUTH-1: tokenlar HttpOnly cookie sifatida backend tomonidan
+      // o'rnatiladi — frontend ularni saqlamaydi.
+      await api.post('/auth/login/', {
         username: credential,
         password,
       });
-      const { access, refresh } = loginRes.data;
-      setToken(access);
-      localStorage.setItem('refresh_token', refresh);
       const profileRes = await api.get('/auth/profile/');
       setUser(profileRes.data);
       if (profileRes.data.is_admin || profileRes.data.is_super_admin) {

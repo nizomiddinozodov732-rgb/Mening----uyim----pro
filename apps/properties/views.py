@@ -241,7 +241,7 @@ class PropertyViewSet(viewsets.ModelViewSet):
             'rating_count': prop.rating_count
         })
 
-    @action(detail=True, methods=['post'])
+    @action(detail=True, methods=['post'], permission_classes=[permissions.IsAuthenticated])
     def upload_images(self, request, pk=None):
         prop = self.get_object()
         if prop.owner != request.user:

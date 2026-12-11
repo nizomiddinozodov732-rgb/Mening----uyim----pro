@@ -1,4 +1,5 @@
 import datetime
+import logging
 import random
 import secrets
 from decimal import Decimal
@@ -266,6 +267,12 @@ def generate_payable_amount(base_amount):
         candidate = base + Decimal(random.randint(1, 99)) / 100
         if candidate not in used:
             return candidate
+    # 99 ta urinishda ham noyob summa topilmadi — ogohlantirib, asosiy summani
+    # qaytaramiz (funksiya ishlashda davom etadi).
+    logging.getLogger(__name__).warning(
+        "generate_payable_amount: noyob summa topilmadi (base=%s, faol=%s)",
+        base, len(used),
+    )
     return base
 
 

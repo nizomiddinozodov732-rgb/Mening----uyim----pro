@@ -92,7 +92,7 @@ function formatDuration(totalSeconds: number): string {
 
 function ChatContent() {
   const searchParams = useSearchParams();
-  const { user, accessToken, isLoggedIn } = useStore();
+  const { user, isLoggedIn } = useStore();
 
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConv, setActiveConv] = useState<Conversation | null>(null);
@@ -214,28 +214,22 @@ function ChatContent() {
   useEffect(() => {
     if (!isLoggedIn) return;
 
-    const token = accessToken || (typeof window !== 'undefined' ? localStorage.getItem('access_token') : '');
-    if (!token) return;
-
-    // WebSocket URL aniqlash.
-    // Ustuvorlik: aniq NEXT_PUBLIC_WS_URL -> NEXT_PUBLIC_API_URL hosti -> joriy domen.
-    // `server.js` (custom server) `/ws/*` WebSocket ulanishlarini Django'ga proxy qiladi,
-    // shu sababli bir xil domendagi manzil ham dev, ham production'da ishlaydi.
+    // S-AUTH-1: autentifikatsiya HttpOnly cookie orqali — token URL'ga
+    // qo'shilmaydi. Brauzer cookie'ni WebSocket handshake'da avtomatik yuboradi.
     const wsUrl = (() => {
       const explicit = (process.env.NEXT_PUBLIC_WS_URL || '').trim();
       const sameOrigin = () => {
         const loc = typeof window !== 'undefined' ? window.location : null;
         const proto = loc && loc.protocol === 'https:' ? 'wss' : 'ws';
         const host = loc ? loc.host : '127.0.0.1:8000';
-        return `${proto}://${host}/ws/chat/?token=${token}`;
+        return `${proto}://${host}/ws/chat/`;
       };
       if (explicit) {
         // Berilgan manzil to'liq yo'lni o'z ichiga olmasa, standart yo'lni qo'shamiz
         let base = explicit.replace(/\/+$/, '');
         if (!/\/ws\//.test(base)) base = `${base}/ws/chat/`;
         else if (!base.endsWith('/')) base = `${base}/`;
-        const sep = base.includes('?') ? '&' : '?';
-        return `${base}${sep}token=${token}`;
+        return base;
       }
       const apiUrl = (process.env.NEXT_PUBLIC_API_URL || '').trim();
       if (/^https?:\/\//i.test(apiUrl)) {
@@ -243,7 +237,7 @@ function ChatContent() {
         try {
           const u = new URL(apiUrl);
           const wsProto = u.protocol === 'https:' ? 'wss' : 'ws';
-          return `${wsProto}://${u.host}/ws/chat/?token=${token}`;
+          return `${wsProto}://${u.host}/ws/chat/`;
         } catch {
           return sameOrigin();
         }
@@ -309,15 +303,18 @@ function ChatContent() {
       socketRef.current = null;
       setWsConnected(false);
     };
-  }, [isLoggedIn, accessToken]);
+  }, [isLoggedIn]);
 
-  // 4. Faol suhbat xabarlarini yuklash (+ WebSocket uzilganda HTTP polling fallback)
+  // 4. Faol suhbat xabarlarini yuklash. WebSocket faol bo'lganda polling
+  //    o'chiriladi (serverga ortiqcha yuk tushmasligi uchun), uzilgandagina
+  //    HTTP polling fallback sifatida ishlaydi.
   useEffect(() => {
     if (!isLoggedIn || !activeConv) return;
     loadMessages(activeConv.id);
+    if (wsConnected) return;
     const interval = setInterval(() => loadMessages(activeConv.id), 4000);
     return () => clearInterval(interval);
-  }, [activeConv, isLoggedIn, loadMessages]);
+  }, [activeConv, isLoggedIn, loadMessages, wsConnected]);
 
   // 5. Faol suhbat id sini ref da saqlash (WS callback uchun)
   useEffect(() => {

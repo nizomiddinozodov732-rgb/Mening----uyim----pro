@@ -10,7 +10,7 @@ import {
 
 export default function Register() {
   const router = useRouter();
-  const { setToken, setUser } = useStore();
+  const { setUser } = useStore();
 
   const [showPass, setShowPass] = useState(false);
   const [showPass2, setShowPass2] = useState(false);
@@ -40,9 +40,8 @@ export default function Register() {
     setLoading(true);
     try {
       const res = await api.post('/auth/register/', form);
-      const { user, tokens } = res.data;
-      setToken(tokens.access);
-      localStorage.setItem('refresh_token', tokens.refresh);
+      const { user } = res.data;
+      // S-AUTH-1: tokenlar HttpOnly cookie sifatida backend tomonidan o'rnatiladi.
       setUser(user);
       router.push('/');
     } catch (err: unknown) {

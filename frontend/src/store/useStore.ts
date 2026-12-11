@@ -5,35 +5,56 @@ import axios from 'axios';
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000/api/v1';
 
+// S-AUTH-1: tokenlar endi HttpOnly cookie'da saqlanadi — frontend ularni
+// o'qiy olmaydi. Shu sababli har bir so'rov cookie'ni yuborishi kerak
+// (`withCredentials: true`). XSS orqali token o'g'irlanishining oldi olinadi.
 export const api = axios.create({
   baseURL: API_URL,
   timeout: 10000,
+  withCredentials: true,
   headers: { 'Content-Type': 'application/json' },
 });
 
-// Token ni faqat bir marta o'qiymiz — har so'rovda localStorage emas
-let _token: string | null = null;
+// Bir vaqtda bir nechta 401 kelsa, refresh faqat bir marta bajarilsin
+// (ROTATE_REFRESH_TOKENS bilan bir nechta parallel refresh xatolikka olib keladi).
+let _refreshing: Promise<unknown> | null = null;
 
-api.interceptors.request.use((config) => {
-  if (!_token && typeof window !== 'undefined') {
-    _token = localStorage.getItem('access_token');
+const AUTH_PATHS = ['/auth/login/', '/auth/register/', '/auth/token/refresh/'];
+
+function refreshAccessToken() {
+  if (!_refreshing) {
+    _refreshing = api
+      .post('/auth/token/refresh/', {})
+      .finally(() => { _refreshing = null; });
   }
-  if (_token) config.headers.Authorization = `Bearer ${_token}`;
-  return config;
-});
+  return _refreshing;
+}
 
-// Eskirgan/nomaqbul token 401 qaytarsa — tokenni tozalab, tokensiz qayta so'raymiz.
-// Aks holda AllowAny endpointlar ham 401 bilan yopilib qoladi.
+// Access cookie eskirsa 401 qaytadi — refresh cookie orqali tokenni yangilab,
+// asl so'rovni qayta yuboramiz. Refresh ham muvaffaqiyatsiz bo'lsa — logout.
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
-    const original = error.config as (typeof error.config & { _retried?: boolean }) | undefined;
-    if (error.response?.status === 401 && _token && original && !original._retried) {
+  async (error) => {
+    const original = error.config as
+      | (typeof error.config & { _retried?: boolean })
+      | undefined;
+    const url: string = original?.url ?? '';
+    const isAuthEndpoint = AUTH_PATHS.some((p) => url.includes(p));
+
+    if (
+      error.response?.status === 401 &&
+      original &&
+      !original._retried &&
+      !isAuthEndpoint
+    ) {
       original._retried = true;
-      original.headers = original.headers ?? {};
-      delete (original.headers as Record<string, unknown>).Authorization;
-      useStore.getState().logout();
-      return api(original);
+      try {
+        await refreshAccessToken();
+        return api(original);
+      } catch (refreshError) {
+        useStore.getState().logout();
+        return Promise.reject(refreshError);
+      }
     }
     return Promise.reject(error);
   }
@@ -78,14 +99,12 @@ export type Lang = 'uz' | 'en' | 'ru';
 
 interface AppState {
   user: User | null;
-  accessToken: string | null;
   wishlist: WishlistItem[];
   isLoggedIn: boolean;
   theme: 'dark' | 'light';
   lang: Lang;
 
   setUser: (user: User | null) => void;
-  setToken: (token: string | null) => void;
   addToWishlist: (item: WishlistItem) => void;
   removeFromWishlist: (id: number, type: WishlistItem['type']) => void;
   isInWishlist: (id: number, type: WishlistItem['type']) => boolean;
@@ -101,7 +120,6 @@ export const useStore = create<AppState>()(
   persist(
     (set, get) => ({
       user: null,
-      accessToken: null,
       wishlist: [],
       isLoggedIn: false,
       theme: 'light',
@@ -116,20 +134,6 @@ export const useStore = create<AppState>()(
       },
 
       setUser: (user) => set({ user, isLoggedIn: !!user }),
-
-      setToken: (token) => {
-        _token = token;
-        if (typeof window !== 'undefined') {
-          if (token) {
-            localStorage.setItem('access_token', token);
-            api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-          } else {
-            localStorage.removeItem('access_token');
-            delete api.defaults.headers.common['Authorization'];
-          }
-        }
-        set({ accessToken: token });
-      },
 
       addToWishlist: (item) =>
         set((state) => {
@@ -154,13 +158,11 @@ export const useStore = create<AppState>()(
       clearWishlist: () => set({ wishlist: [] }),
 
       logout: () => {
-        _token = null;
-        if (typeof window !== 'undefined') {
-          localStorage.removeItem('access_token');
-          localStorage.removeItem('refresh_token');
-          delete api.defaults.headers.common['Authorization'];
+        // Serverdagi HttpOnly cookie'larni ham tozalaymiz (faqat kirgan bo'lsa).
+        if (get().user) {
+          api.post('/auth/logout/', {}).catch(() => {});
         }
-        set({ user: null, accessToken: null, isLoggedIn: false });
+        set({ user: null, isLoggedIn: false });
       },
 
       toggleTheme: () =>
@@ -169,23 +171,12 @@ export const useStore = create<AppState>()(
     {
       name: 'houseshop-storage',
       storage: createJSONStorage(() => localStorage),
-      // Faqat wishlist, theme va lang ni saqlash — user va token ni yo'q
+      // Faqat wishlist, theme va lang ni saqlash — user/token saqlanmaydi.
       partialize: (state) => ({
         wishlist: state.wishlist,
         theme: state.theme,
         lang: state.lang,
       }),
-      // Rehydration bo'lganda API token ni ham tiklash
-      onRehydrateStorage: () => (state) => {
-        if (!state) return;
-        if (typeof window !== 'undefined') {
-          const token = localStorage.getItem('access_token');
-          if (token) {
-            _token = token;
-            api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-          }
-        }
-      },
     }
   )
 );
